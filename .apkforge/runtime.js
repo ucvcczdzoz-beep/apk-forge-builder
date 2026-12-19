@@ -1,0 +1,105 @@
+(function () {
+  'use strict';
+  var C = window.__APK_CFG || {}, S = C.splash || {}, SEC = C.security || {};
+  var ss = function (k, v) { try { if (v === undefined) return sessionStorage.getItem(k); sessionStorage.setItem(k, v); } catch (e) {} return null; };
+  var ls = function (k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) {} return null; };
+  var dark = !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+
+  function addStyle(css) { var s = document.createElement('style'); s.textContent = css; (document.head || document.documentElement).appendChild(s); }
+  function mk(tag, css, html) { var e = document.createElement(tag); if (css) e.style.cssText = css; if (html) e.innerHTML = html; return e; }
+
+  if (SEC.crash) {
+    var logErr = function (m) { try { var a = JSON.parse(ls('__apk_errors') || '[]'); a.push({ t: Date.now(), m: String(m).slice(0, 400) }); ls('__apk_errors', JSON.stringify(a.slice(-50))); } catch (e) {} };
+    window.addEventListener('error', function (e) { logErr(e.message + ' @' + e.filename + ':' + e.lineno); });
+    window.addEventListener('unhandledrejection', function (e) { logErr('Promise: ' + (e.reason && e.reason.message || e.reason)); });
+  }
+  if (SEC.anticopy) {
+    addStyle('*{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}input,textarea,[contenteditable="true"]{-webkit-user-select:text;user-select:text}');
+    var okTarget = function (t) { return t && t.closest && t.closest('input,textarea,[contenteditable="true"]'); };
+    ['contextmenu', 'copy', 'cut', 'selectstart', 'dragstart'].forEach(function (ev) {
+      document.addEventListener(ev, function (e) { if (!okTarget(e.target)) e.preventDefault(); }, true);
+    });
+  }
+
+  function splash() {
+    return new Promise(function (resolve) {
+      if (!S.on || (!C.target && ss('__apk_splash'))) { resolve(); return; }
+      ss('__apk_splash', '1');
+      var bg = dark ? (S.dark || S.light) : S.light;
+      var ov = mk('div', 'position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;justify-content:center;background:' + (bg || '#111') + ';color:' + (S.textColor || '#fff') +
+        ';font-family:sans-serif;opacity:1;transition:opacity .45s ease');
+      if (S.type === 'image' && S.image) { ov.style.background = (bg || '#111') + ' url(' + S.image + ') center/cover no-repeat'; }
+      var done = false;
+      function finish() {
+        if (done) return; done = true;
+        if (S.fade) { ov.style.opacity = '0'; setTimeout(function () { ov.remove(); resolve(); }, 460); } else { ov.remove(); resolve(); }
+      }
+      if (S.type === 'video' && S.video) {
+        var v = mk('video', 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover');
+        v.src = S.video; v.muted = true; v.autoplay = true; v.playsInline = true; v.setAttribute('playsinline', '');
+        v.addEventListener('ended', finish); v.addEventListener('error', finish);
+        ov.appendChild(v);
+        var p = v.play && v.play(); if (p && p.catch) p.catch(finish);
+        setTimeout(finish, 20000);
+        if (S.skippable) {
+          var sk = mk('button', 'position:absolute;right:18px;top:calc(env(safe-area-inset-top,0px) + 18px);background:rgba(0,0,0,.55);color:#fff;border:0;border-radius:99px;padding:10px 18px;font-size:15px', 'Bỏ qua');
+          sk.onclick = finish; ov.appendChild(sk);
+        }
+      } else {
+        var al = { left: 'left', right: 'right', center: 'center' }[S.pos] || 'center';
+        ov.appendChild(mk('div', 'padding:0 28px;text-align:' + al + ';font-size:34px;font-weight:800;letter-spacing:.3px', (C.appName || '').replace(/</g, '&lt;')));
+        var L = S.loader || 'spinner-text', lo = mk('div', 'position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 56px);display:flex;flex-direction:column;align-items:center;gap:12px;font-size:15px;opacity:.9');
+        addStyle('@keyframes apkspin{to{transform:rotate(360deg)}}@keyframes apkdot{0%,80%,100%{transform:scale(.4);opacity:.4}40%{transform:scale(1);opacity:1}}@keyframes apkbar{0%{left:-40%}100%{left:100%}}');
+        var spin = '<div style="width:34px;height:34px;border:4px solid currentColor;border-top-color:transparent;border-radius:50%;animation:apkspin .8s linear infinite;opacity:.9"></div>';
+        if (L === 'spinner-text') lo.innerHTML = spin + '<div>Đang tải…</div>';
+        else if (L === 'spinner') lo.innerHTML = spin;
+        else if (L === 'dots') lo.innerHTML = '<div style="display:flex;gap:8px">' + [0, 1, 2].map(function (i) { return '<i style="width:11px;height:11px;border-radius:50%;background:currentColor;animation:apkdot 1.2s ' + (i * .16) + 's infinite ease-in-out"></i>'; }).join('') + '</div>';
+        else if (L === 'bar') lo.innerHTML = '<div style="position:relative;width:180px;height:5px;border-radius:9px;background:rgba(255,255,255,.25);overflow:hidden"><i style="position:absolute;top:0;bottom:0;width:40%;border-radius:9px;background:currentColor;animation:apkbar 1.1s infinite linear"></i></div>';
+        ov.appendChild(lo);
+        var minWait = new Promise(function (r) { setTimeout(r, 1400); });
+        var loaded = new Promise(function (r) { if (document.readyState === 'complete') r(); else window.addEventListener('load', r); setTimeout(r, 4500); });
+        Promise.all([minWait, loaded]).then(finish);
+      }
+      document.documentElement.appendChild(ov);
+    });
+  }
+
+  function pinGate() {
+    return new Promise(function (resolve) {
+      if (!SEC.pin || ss('__apk_unlocked')) { resolve(); return; }
+      var saved = ls('__apk_pin'), stage = saved ? 'enter' : 'create', first = '', buf = '';
+      var enc = function (p) { return btoa('apkforge:' + p); };
+      var ov = mk('div', 'position:fixed;inset:0;z-index:2147483646;background:#0d0e14;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;font-family:sans-serif;padding:24px');
+      var title = mk('div', 'font-size:22px;font-weight:700'), sub = mk('div', 'font-size:14px;opacity:.7;min-height:20px;text-align:center');
+      var dots = mk('div', 'display:flex;gap:16px'), pad = mk('div', 'display:grid;grid-template-columns:repeat(3,74px);gap:14px;margin-top:6px');
+      function paint() {
+        title.textContent = stage === 'create' ? 'Tạo mã PIN 4 số' : stage === 'confirm' ? 'Nhập lại mã PIN' : 'Nhập mã PIN';
+        dots.innerHTML = [0, 1, 2, 3].map(function (i) { return '<i style="width:16px;height:16px;border-radius:50%;border:2px solid #7b7ff7;background:' + (i < buf.length ? '#7b7ff7' : 'transparent') + '"></i>'; }).join('');
+      }
+      function press(k) {
+        if (k === 'del') { buf = buf.slice(0, -1); paint(); return; }
+        if (buf.length >= 4) return; buf += k; paint();
+        if (buf.length < 4) return;
+        setTimeout(function () {
+          if (stage === 'create') { first = buf; buf = ''; stage = 'confirm'; sub.textContent = ''; }
+          else if (stage === 'confirm') {
+            if (buf === first) { ls('__apk_pin', enc(buf)); ss('__apk_unlocked', '1'); ov.remove(); resolve(); return; }
+            buf = ''; stage = 'create'; sub.textContent = 'Hai lần nhập không khớp, thử lại.';
+          } else {
+            if (enc(buf) === saved) { ss('__apk_unlocked', '1'); ov.remove(); resolve(); return; }
+            buf = ''; sub.textContent = 'Sai mã PIN.';
+          }
+          paint();
+        }, 120);
+      }
+      ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].forEach(function (k) {
+        var b = mk('button', 'height:74px;border-radius:50%;border:0;background:' + (k ? '#1c2036' : 'transparent') + ';color:#fff;font-size:26px', k === 'del' ? '⌫' : k);
+        if (k) b.onclick = function () { press(k); }; pad.appendChild(b);
+      });
+      ov.appendChild(title); ov.appendChild(dots); ov.appendChild(sub); ov.appendChild(pad);
+      paint(); document.documentElement.appendChild(ov);
+    });
+  }
+
+  splash().then(pinGate).then(function () { if (C.target) location.replace(C.target); });
+})();
