@@ -142,7 +142,13 @@ if not cfg.get('topbar', True):
 # ---------- 7. Icon ----------
 icon = B / 'icon.png'
 if icon.exists():
-    sh('pip install --quiet pillow')
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        sh('python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet --user --break-system-packages pillow')
+        import importlib, site
+        importlib.invalidate_caches()
+        sys.path.append(site.getusersitepackages())
     from PIL import Image, ImageDraw
     src = Image.open(icon).convert('RGBA')
     for dpi, px in {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}.items():
