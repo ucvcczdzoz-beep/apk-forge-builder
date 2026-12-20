@@ -139,6 +139,27 @@ if not cfg.get('topbar', True):
         print('WARN: khong tim thay style AppTheme.NoActionBar')
     sf.write_text(t2)
 
+# ---------- 6b. Màn hình chờ hệ thống (hiện ngay khi mở app, trước WebView) ----------
+spl0 = cfg.get('splash', {})
+if spl0.get('on'):
+    RES = A / 'app' / 'src' / 'main' / 'res'
+    (RES / 'drawable').mkdir(parents=True, exist_ok=True)
+    (RES / 'drawable' / 'apk_clear.xml').write_text('<?xml version="1.0" encoding="utf-8"?>\n<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle"><solid android:color="#00000000"/><size android:width="1dp" android:height="1dp"/></shape>\n', encoding='utf-8')
+    icon_ref = '@drawable/apk_clear'
+    if spl0.get('type') == 'image' and (B / 'splash.png').exists():
+        shutil.copy(B / 'splash.png', RES / 'drawable' / 'apk_splash_img.png')
+        icon_ref = '@drawable/apk_splash_img'
+    sf6 = RES / 'values' / 'styles.xml'
+    t6 = sf6.read_text()
+    bgc = spl0.get('light') or '#1b1d2a'
+    if 'windowBackground' not in t6 and 'windowSplashScreenBackground' not in t6:
+        extra = ('<item name="android:windowBackground">%s</item>'
+                 '<item name="android:windowSplashScreenBackground">%s</item>'
+                 '<item name="android:windowSplashScreenAnimatedIcon">%s</item>') % (bgc, bgc, icon_ref)
+        t6b = re.sub(r'(<style name="AppTheme\.NoActionBar"[^>]*>)', lambda m: m.group(1) + extra, t6, count=1)
+        if t6b == t6: print('WARN: khong tim thay style AppTheme.NoActionBar (man hinh cho)')
+        sf6.write_text(t6b)
+
 # ---------- 7. Icon ----------
 icon = B / 'icon.png'
 if icon.exists():
