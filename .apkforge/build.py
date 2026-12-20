@@ -56,6 +56,20 @@ elif mode == 'url':
 else:
     raise SystemExit('Che do khong ho tro: ' + mode)
 
+# ---------- 1b. Chống sao chép: mã hoá HTML trong APK (giải mã khi chạy) ----------
+ENC = None
+if mode == 'html' and cfg.get('security', {}).get('anticopy'):
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    except ImportError:
+        sh('python3 -m pip install --quiet --break-system-packages cryptography')
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    import base64, secrets
+    key_, iv_ = secrets.token_bytes(32), secrets.token_bytes(12)
+    ct_ = AESGCM(key_).encrypt(iv_, (www / 'index.html').read_bytes(), None)
+    ENC = {'k': base64.b64encode(key_).decode(), 'iv': base64.b64encode(iv_).decode(), 'ct': base64.b64encode(ct_).decode()}
+    (www / 'index.html').write_text('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body></body></html>', 'utf-8')
+
 # ---------- 2. Splash assets ----------
 spl = dict(cfg.get('splash', {}))
 if spl.get('type') == 'image' and (B / 'splash.png').exists():
@@ -66,6 +80,8 @@ pub = {
     'appName': cfg['appName'], 'splash': spl, 'security': cfg.get('security', {}),
     'target': cfg['url'] if mode == 'url' else '',
 }
+if ENC:
+    pub['enc'] = ENC
 (www / '__apk' / 'runtime.js').write_text((Path('.apkforge') / 'runtime.js').read_text('utf-8'), 'utf-8')
 inj = ('<script>window.__APK_CFG=' + json.dumps(pub).replace('</', '<\\/') + ';' + SCRIPT_CLOSE +
        '<script src="/__apk/runtime.js" charset="utf-8">' + SCRIPT_CLOSE)
@@ -139,26 +155,152 @@ if not cfg.get('topbar', True):
         print('WARN: khong tim thay style AppTheme.NoActionBar')
     sf.write_text(t2)
 
-# ---------- 6b. Màn hình chờ hệ thống (hiện ngay khi mở app, trước WebView) ----------
+# ---------- 6b. Màn hình chờ hệ thống: thay logo mặc định (splash.png) của Capacitor ----------
 spl0 = cfg.get('splash', {})
 if spl0.get('on'):
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        sh('python3 -m pip install --quiet --break-system-packages pillow')
+    from PIL import Image, ImageOps
+
+    def _splash_png(w, h):
+        if spl0.get('type') == 'image' and (B / 'splash.png').exists():
+            im = ImageOps.fit(Image.open(B / 'splash.png').convert('RGB'), (w, h), Image.LANCZOS)
+        else:
+            im = Image.new('RGB', (w, h), spl0.get('light') or '#1b1d2a')
+        return im
+
     RES = A / 'app' / 'src' / 'main' / 'res'
-    (RES / 'drawable').mkdir(parents=True, exist_ok=True)
-    (RES / 'drawable' / 'apk_clear.xml').write_text('<?xml version="1.0" encoding="utf-8"?>\n<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle"><solid android:color="#00000000"/><size android:width="1dp" android:height="1dp"/></shape>\n', encoding='utf-8')
-    icon_ref = '@drawable/apk_clear'
-    if spl0.get('type') == 'image' and (B / 'splash.png').exists():
-        shutil.copy(B / 'splash.png', RES / 'drawable' / 'apk_splash_img.png')
-        icon_ref = '@drawable/apk_splash_img'
-    sf6 = RES / 'values' / 'styles.xml'
-    t6 = sf6.read_text()
-    bgc = spl0.get('light') or '#1b1d2a'
-    if 'windowBackground' not in t6 and 'windowSplashScreenBackground' not in t6:
-        extra = ('<item name="android:windowBackground">%s</item>'
-                 '<item name="android:windowSplashScreenBackground">%s</item>'
-                 '<item name="android:windowSplashScreenAnimatedIcon">%s</item>') % (bgc, bgc, icon_ref)
-        t6b = re.sub(r'(<style name="AppTheme\.NoActionBar"[^>]*>)', lambda m: m.group(1) + extra, t6, count=1)
-        if t6b == t6: print('WARN: khong tim thay style AppTheme.NoActionBar (man hinh cho)')
-        sf6.write_text(t6b)
+    for p in RES.glob('drawable*/splash.png'):
+        land = 'land' in p.parent.name
+        _splash_png(*((1920, 1080) if land else (1080, 1920))).save(p)
+
+# ---------- 6c. Quyền, thông báo và phát video nền (MainActivity + dịch vụ chạy nền) ----------
+RT = {'CAMERA', 'RECORD_AUDIO', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS', 'READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_CALENDAR', 'WRITE_CALENDAR', 'CALL_PHONE', 'READ_PHONE_STATE', 'READ_CONTACTS', 'WRITE_CONTACTS', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CALL_LOG'}
+rt = sorted({p for k in cfg.get('permissions', []) for p in P.get(k, []) if p in RT})
+BG = 'bgKeep' in cfg.get('permissions', [])
+JAVA_MAIN = r'''package {PKG};
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+import android.os.Bundle;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    static final String CH = "apk_main";
+    static final boolean BG = {BG};
+    static final String[] RT = new String[]{ {RT} };
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        java.util.ArrayList<String> need = new java.util.ArrayList<String>();
+        for (String p : RT) {
+            if (checkSelfPermission(p) != android.content.pm.PackageManager.PERMISSION_GRANTED) need.add(p);
+        }
+        if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 101);
+        getBridge().getWebView().addJavascriptInterface(new NativeBridge(), "ApkNative");
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (BG) {
+            WebView wv = getBridge().getWebView();
+            wv.onResume();
+            wv.resumeTimers();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopService(new Intent(this, KeepService.class));
+        super.onDestroy();
+    }
+
+    class NativeBridge {
+        @JavascriptInterface
+        public void showNotification(String title, String text) {
+            NotificationManager nm = (NotificationManager) MainActivity.this.getSystemService(Context.NOTIFICATION_SERVICE);
+            Notification.Builder nb;
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(new NotificationChannel(CH, "Thông báo", NotificationManager.IMPORTANCE_DEFAULT));
+                nb = new Notification.Builder(MainActivity.this, CH);
+            } else {
+                nb = new Notification.Builder(MainActivity.this);
+            }
+            nb.setSmallIcon(MainActivity.this.getApplicationInfo().icon).setContentTitle(title).setContentText(text).setAutoCancel(true);
+            nm.notify((int) (System.currentTimeMillis() % 100000), nb.build());
+        }
+
+        @JavascriptInterface
+        public void keepAlive(boolean on) {
+            if (!BG) return;
+            Intent i = new Intent(MainActivity.this, KeepService.class);
+            if (on) {
+                if (Build.VERSION.SDK_INT >= 26) MainActivity.this.startForegroundService(i);
+                else MainActivity.this.startService(i);
+            } else {
+                MainActivity.this.stopService(i);
+            }
+        }
+    }
+}
+'''
+JAVA_KEEP = r'''package {PKG};
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.IBinder;
+
+public class KeepService extends Service {
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        Notification.Builder nb;
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(new NotificationChannel("apk_keep", "Phát nền", NotificationManager.IMPORTANCE_LOW));
+            nb = new Notification.Builder(this, "apk_keep");
+        } else {
+            nb = new Notification.Builder(this);
+        }
+        nb.setSmallIcon(getApplicationInfo().icon).setContentTitle(getApplicationInfo().loadLabel(getPackageManager()).toString()).setContentText("Đang phát nội dung").setOngoing(true);
+        Notification n = nb.build();
+        if (Build.VERSION.SDK_INT >= 29) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        else startForeground(7, n);
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) { return null; }
+}
+'''
+mains = list((A / 'app' / 'src' / 'main' / 'java').rglob('MainActivity.java'))
+if mains:
+    mp = mains[0]
+    pkg = re.search(r'^package\s+([\w.]+);', mp.read_text('utf-8'), re.M).group(1)
+    mp.write_text(JAVA_MAIN.replace('{PKG}', pkg).replace('{RT}', ', '.join('"android.permission.%s"' % p for p in rt)).replace('{BG}', 'true' if BG else 'false'), 'utf-8')
+    (mp.parent / 'KeepService.java').write_text(JAVA_KEEP.replace('{PKG}', pkg), 'utf-8')
+    mf = A / 'app' / 'src' / 'main' / 'AndroidManifest.xml'
+    ms = mf.read_text('utf-8')
+    if BG and 'KeepService' not in ms:
+        ms = ms.replace('</manifest>', '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n</manifest>')
+        ms = ms.replace('</application>', '    <service android:name=".KeepService" android:exported="false" android:foregroundServiceType="mediaPlayback" />\n    </application>')
+        mf.write_text(ms, 'utf-8')
+else:
+    print('WARN: khong tim thay MainActivity')
 
 # ---------- 7. Icon ----------
 icon = B / 'icon.png'
