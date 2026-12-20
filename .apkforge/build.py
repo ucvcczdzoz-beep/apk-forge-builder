@@ -219,11 +219,21 @@ public class MainActivity extends BridgeActivity {
     static final boolean NOTIF = {NOTIF};
     static final boolean BATTERY = {BATTERY};
     static final String[] RT = new String[]{ {RT} };
+    static final String MCH = "apk_media";
+    static final int MEDIA_ID = 4242;
+    static final String MACT = "apk.media.ACTION";
+    android.media.session.MediaSession mSession;
+    android.content.BroadcastReceiver mRecv;
+    boolean mShown = false;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         getBridge().getWebView().addJavascriptInterface(new NativeBridge(), "ApkNative");
+        if (Build.VERSION.SDK_INT >= 26) {
+            android.webkit.WebView wv = getBridge().getWebView();
+            wv.setWebViewClient(new ApkWebClient(wv.getWebViewClient()));
+        }
         // Xin quyền thông báo ngay khi mở app (Android 13+)
         if (NOTIF && Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
@@ -301,6 +311,236 @@ public class MainActivity extends BridgeActivity {
         } });
     }
 
+    // ----- Thông báo phát media (có nút trước / phát / tiếp / đóng) -----
+    void ensureMedia() {
+        if (mSession != null) return;
+        mSession = new android.media.session.MediaSession(this, "apk_media");
+        mSession.setCallback(new android.media.session.MediaSession.Callback() {
+            @Override public void onPlay() { mediaAct("play"); }
+            @Override public void onPause() { mediaAct("pause"); }
+            @Override public void onSkipToNext() { mediaAct("next"); }
+            @Override public void onSkipToPrevious() { mediaAct("prev"); }
+            @Override public void onStop() { mediaAct("stop"); }
+        });
+        mRecv = new android.content.BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                String a = i.getStringExtra("act");
+                if (a != null) mediaAct(a);
+            }
+        };
+        android.content.IntentFilter f = new android.content.IntentFilter(MACT);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(mRecv, f, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(mRecv, f);
+    }
+
+    // Chuyển lệnh điều khiển (nút thông báo, tai nghe, màn hình khóa) sang trang web
+    void mediaAct(final String a) {
+        if (!java.util.Arrays.asList("play", "pause", "toggle", "prev", "next", "stop").contains(a)) return;
+        runOnUiThread(new Runnable() { public void run() {
+            if (a.equals("stop")) hideMediaNotif();
+            getBridge().getWebView().evaluateJavascript("if(window.__apkMedia)window.__apkMedia('" + a + "')", null);
+        } });
+    }
+
+    // Trạng thái thông báo media hiện tại
+    String mTitle = "", mSub = "", mArtUrl = "";
+    boolean mPlaying = false, mHasPrev = false, mHasNext = false;
+    android.graphics.Bitmap mArt;
+
+    void updateMedia(String title, String sub, boolean playing, boolean hasPrev, boolean hasNext, String art) {
+        mTitle = title == null ? "" : title;
+        mSub = sub == null ? "" : sub;
+        mPlaying = playing;
+        mHasPrev = hasPrev;
+        mHasNext = hasNext;
+        String a = art == null ? "" : art;
+        if (!a.equals(mArtUrl)) {
+            mArtUrl = a;
+            mArt = null;
+            if (!a.isEmpty()) fetchArt(a, getBridge().getWebView().getUrl());
+        }
+        renderMedia();
+    }
+
+    void renderMedia() {
+        ensureMedia();
+        android.media.MediaMetadata.Builder mb = new android.media.MediaMetadata.Builder()
+            .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, mTitle)
+            .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST, mSub);
+        if (mArt != null) {
+            mb.putBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART, mArt);
+            mb.putBitmap(android.media.MediaMetadata.METADATA_KEY_ART, mArt);
+        }
+        mSession.setMetadata(mb.build());
+        long acts = android.media.session.PlaybackState.ACTION_PLAY | android.media.session.PlaybackState.ACTION_PAUSE
+            | android.media.session.PlaybackState.ACTION_PLAY_PAUSE | android.media.session.PlaybackState.ACTION_STOP
+            | (mHasPrev ? android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS : 0L)
+            | (mHasNext ? android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT : 0L);
+        mSession.setPlaybackState(new android.media.session.PlaybackState.Builder()
+            .setActions(acts)
+            .setState(mPlaying ? android.media.session.PlaybackState.STATE_PLAYING : android.media.session.PlaybackState.STATE_PAUSED,
+                      android.media.session.PlaybackState.PLAYBACK_POSITION_UNKNOWN, mPlaying ? 1f : 0f)
+            .build());
+        mSession.setActive(true);
+
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        Notification.Builder nb;
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(new NotificationChannel(MCH, "Phát media", NotificationManager.IMPORTANCE_DEFAULT));
+            nb = new Notification.Builder(this, MCH);
+            nb.setOnlyAlertOnce(true);
+        } else {
+            nb = new Notification.Builder(this);
+        }
+        int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE;
+        Intent li = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        if (li != null) nb.setContentIntent(android.app.PendingIntent.getActivity(this, 0, li, flags));
+        nb.setSmallIcon(android.R.drawable.ic_media_play)
+          .setContentTitle(mTitle)
+          .setContentText(mSub)
+          .setVisibility(Notification.VISIBILITY_PUBLIC)
+          .setOngoing(mPlaying)
+          .setStyle(new Notification.MediaStyle().setMediaSession(mSession.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+        if (mArt != null) nb.setLargeIcon(mArt);
+        nb.addAction(mediaAction(mHasPrev ? android.R.drawable.ic_media_previous : android.R.drawable.ic_media_rew, mHasPrev ? "Trước" : "Lùi 10s", "prev", 1));
+        nb.addAction(mediaAction(mPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play, mPlaying ? "Tạm dừng" : "Phát", "toggle", 2));
+        nb.addAction(mediaAction(mHasNext ? android.R.drawable.ic_media_next : android.R.drawable.ic_media_ff, mHasNext ? "Tiếp" : "Tới 10s", "next", 3));
+        nb.addAction(mediaAction(android.R.drawable.ic_menu_close_clear_cancel, "Đóng", "stop", 4));
+        Notification built = nb.build();
+        KeepService.sLast = built;
+        nm.notify(MEDIA_ID, built);
+        mShown = true;
+    }
+
+    // Tải ảnh bìa bằng mã gốc (không bị giới hạn CORS như trang web); có Referer để qua chống hotlink
+    void fetchArt(final String url, final String ref) {
+        new Thread(new Runnable() { public void run() {
+            android.graphics.Bitmap bmp = null;
+            try {
+                byte[] data;
+                if (url.startsWith("data:")) {
+                    data = android.util.Base64.decode(url.substring(url.indexOf(',') + 1), android.util.Base64.DEFAULT);
+                } else {
+                    java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(8000);
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36");
+                    if (ref != null && !ref.isEmpty()) c.setRequestProperty("Referer", ref);
+                    java.io.InputStream in = c.getInputStream();
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) != -1) bo.write(buf, 0, n);
+                    in.close();
+                    c.disconnect();
+                    data = bo.toByteArray();
+                }
+                bmp = decodeArt(data);
+            } catch (Exception e) {
+                bmp = null;
+            }
+            final android.graphics.Bitmap res = bmp;
+            runOnUiThread(new Runnable() { public void run() {
+                if (!url.equals(mArtUrl)) return;   // đã chuyển sang video khác
+                mArt = res;
+                if (mShown && res != null) renderMedia();
+            } });
+        } }).start();
+    }
+
+    // Giảm kích thước để không vượt giới hạn dữ liệu khi gửi sang hệ thống (tối đa 256px)
+    static android.graphics.Bitmap decodeArt(byte[] b) {
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length, o);
+        int s = 1;
+        while (o.outWidth / s > 256 || o.outHeight / s > 256) s *= 2;
+        o.inJustDecodeBounds = false;
+        o.inSampleSize = s;
+        return android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length, o);
+    }
+
+    Notification.Action mediaAction(int icon, String label, String act, int code) {
+        Intent i = new Intent(MACT).setPackage(getPackageName()).putExtra("act", act);
+        int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE;
+        android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(this, code, i, flags);
+        return new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label, pi).build();
+    }
+
+    void hideMediaNotif() {
+        if (KeepService.sInst != null) KeepService.sInst.stopSelf();
+        ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).cancel(MEDIA_ID);
+        if (mSession != null) mSession.setActive(false);
+        mShown = false;
+    }
+
+    // Bọc WebViewClient của Capacitor: giữ nguyên mọi hành vi cũ, chỉ thêm việc tiêm runtime sau khi trang tải xong
+    class ApkWebClient extends android.webkit.WebViewClient {
+        final android.webkit.WebViewClient p;
+        ApkWebClient(android.webkit.WebViewClient p) { this.p = p; }
+        @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView v, android.webkit.WebResourceRequest r) {
+            return p != null ? p.shouldOverrideUrlLoading(v, r) : super.shouldOverrideUrlLoading(v, r);
+        }
+        @Override public android.webkit.WebResourceResponse shouldInterceptRequest(android.webkit.WebView v, android.webkit.WebResourceRequest r) {
+            return p != null ? p.shouldInterceptRequest(v, r) : super.shouldInterceptRequest(v, r);
+        }
+        @Override public void onPageStarted(android.webkit.WebView v, String url, android.graphics.Bitmap icon) {
+            if (p != null) p.onPageStarted(v, url, icon); else super.onPageStarted(v, url, icon);
+        }
+        @Override public void onPageFinished(android.webkit.WebView v, String url) {
+            if (p != null) p.onPageFinished(v, url); else super.onPageFinished(v, url);
+            injectRuntime(v, url);
+        }
+        @Override public void onReceivedError(android.webkit.WebView v, android.webkit.WebResourceRequest r, android.webkit.WebResourceError e) {
+            if (p != null) p.onReceivedError(v, r, e); else super.onReceivedError(v, r, e);
+        }
+    }
+
+    String mRt = null;
+
+    // Trang bên ngoài (chế độ Trang web) không có runtime, nên tiêm runtime vào sau khi tải xong.
+    // Trang của chính app (host localhost) đã có runtime sẵn nên bỏ qua.
+    void injectRuntime(android.webkit.WebView v, String url) {
+        String host = android.net.Uri.parse(url == null ? "" : url).getHost();
+        if (host == null || host.isEmpty() || host.equals("localhost")) return;
+        if (mRt == null) {
+            try (java.io.InputStream in = getAssets().open("public/__apk/runtime.js")) {
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) bo.write(buf, 0, n);
+                mRt = new String(bo.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                return;
+            }
+        }
+        v.evaluateJavascript("if(!window.__apkRt){window.__apkRt=1;window.__APK_CFG={splash:{on:false},security:{},target:''};\n"
+            + mRt + "\n}", null);
+    }
+
+    boolean mBgAsked = false;
+
+    // Hỏi cho phép chạy nền khi bắt đầu phát video; mỗi lần mở app chỉ hỏi một lần
+    void askBackground() {
+        if (!BG || mBgAsked || Build.VERSION.SDK_INT < 23) return;
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (pm.isIgnoringBatteryOptimizations(getPackageName())) return;
+        mBgAsked = true;
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Cho phép chạy nền")
+            .setMessage("Để video tiếp tục phát khi bạn thoát ứng dụng, hãy chọn \"Không hạn chế\" cho ứng dụng này. Trên ColorOS/Realme, bật thêm \"Tự khởi chạy\".")
+            .setPositiveButton("Cho phép", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int w) {
+                    openIntent(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+                }
+            })
+            .setNeutralButton("Tự khởi chạy", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int w) { new NativeBridge().openAutostart(); }
+            })
+            .setNegativeButton("Để sau", null)
+            .show();
+    }
+
     void openIntent(Intent i) {
         try {
             startActivity(i);
@@ -322,6 +562,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         stopService(new Intent(this, KeepService.class));
+        if (mRecv != null) { try { unregisterReceiver(mRecv); } catch (Exception e) {} }
+        if (mSession != null) mSession.release();
         super.onDestroy();
     }
 
@@ -343,12 +585,16 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void keepAlive(boolean on) {
             if (!BG) return;
+            if (on) MainActivity.this.getWindow().getDecorView().postDelayed(new Runnable() { public void run() { askBackground(); } }, 1500);
             Intent i = new Intent(MainActivity.this, KeepService.class);
             if (on) {
-                if (Build.VERSION.SDK_INT >= 26) MainActivity.this.startForegroundService(i);
-                else MainActivity.this.startService(i);
-            } else {
-                MainActivity.this.stopService(i);
+                try {
+                    if (Build.VERSION.SDK_INT >= 26) MainActivity.this.startForegroundService(i);
+                    else MainActivity.this.startService(i);
+                } catch (Exception e) {
+                }
+            } else if (KeepService.sInst != null) {
+                KeepService.sInst.detach();   // tạm dừng: giữ thông báo media trên thanh thông báo
             }
         }
 
@@ -427,6 +673,31 @@ public class MainActivity extends BridgeActivity {
             toastOnUi(msg);
         }
 
+        // Trang web gọi khi đang phát (tiêu đề, phụ đề, đang phát?, có bài trước?, có bài sau?, URL ảnh bìa)
+        @JavascriptInterface
+        public void showMedia(final String title, final String sub, final boolean playing, final boolean hasPrev, final boolean hasNext, final String art) {
+            MainActivity.this.runOnUiThread(new Runnable() { public void run() { updateMedia(title, sub, playing, hasPrev, hasNext, art); } });
+        }
+
+        @JavascriptInterface
+        public void hideMedia() {
+            MainActivity.this.runOnUiThread(new Runnable() { public void run() { hideMediaNotif(); } });
+        }
+
+        // Mở cài đặt của ứng dụng (pkg) nếu đã cài; chưa cài thì mở danh sách tối ưu pin
+        @JavascriptInterface
+        public void openBgSettings(final String pkg) {
+            MainActivity.this.runOnUiThread(new Runnable() { public void run() {
+                String p = (pkg == null || pkg.trim().isEmpty()) ? getPackageName() : pkg.trim();
+                try {
+                    getPackageManager().getPackageInfo(p, 0);
+                    openIntent(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + p)));
+                } catch (Exception e) {
+                    openIntent(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                }
+            } });
+        }
+
         @JavascriptInterface
         public void openAppSettings() {
             MainActivity.this.runOnUiThread(new Runnable() { public void run() {
@@ -497,8 +768,33 @@ import android.os.Build;
 import android.os.IBinder;
 
 public class KeepService extends Service {
+    static KeepService sInst;
+    static Notification sLast;   // thông báo media mới nhất, dịch vụ dùng chung để chỉ hiện một thông báo
+    boolean detached = false;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        sInst = this;
+    }
+
+    // Tạm dừng: tách thông báo khỏi dịch vụ nhưng giữ lại trên thanh thông báo
+    void detach() {
+        detached = true;
+        stopForeground(STOP_FOREGROUND_DETACH);
+        stopSelf();
+    }
+
+    @Override
+    public void onDestroy() {
+        sInst = null;
+        if (!detached) stopForeground(STOP_FOREGROUND_REMOVE);
+        super.onDestroy();
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        detached = false;
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         Notification.Builder nb;
         if (Build.VERSION.SDK_INT >= 26) {
@@ -508,9 +804,9 @@ public class KeepService extends Service {
             nb = new Notification.Builder(this);
         }
         nb.setSmallIcon(getApplicationInfo().icon).setContentTitle(getApplicationInfo().loadLabel(getPackageManager()).toString()).setContentText("Đang phát nội dung").setOngoing(true);
-        Notification n = nb.build();
-        if (Build.VERSION.SDK_INT >= 29) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        else startForeground(7, n);
+        Notification n = sLast != null ? sLast : nb.build();
+        if (Build.VERSION.SDK_INT >= 29) startForeground(MainActivity.MEDIA_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        else startForeground(MainActivity.MEDIA_ID, n);
         return START_NOT_STICKY;
     }
 
