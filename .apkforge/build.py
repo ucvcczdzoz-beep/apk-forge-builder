@@ -148,6 +148,7 @@ for p in perms:
         lines.append('    <uses-permission android:name="android.permission.%s" />\n' % p)
 if 'camera' in cfg.get('permissions', []):
     lines.append('    <uses-feature android:name="android.hardware.camera" android:required="false" />\n')
+lines.append('    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n')
 mf = A / 'app' / 'src' / 'main' / 'AndroidManifest.xml'
 s = mf.read_text()
 s = s.replace('</manifest>', ''.join(lines) + '</manifest>')
@@ -223,6 +224,11 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         getBridge().getWebView().addJavascriptInterface(new NativeBridge(), "ApkNative");
+        // Xin quyền thông báo ngay khi mở app (Android 13+)
+        if (NOTIF && Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 103);
+        }
     }
 
     static boolean applies(String p) {
@@ -272,6 +278,27 @@ public class MainActivity extends BridgeActivity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == 101) askSpecial();
         else if (requestCode == 102) askExact();
+        else if (requestCode == 103) notifResult(notifOk());
+    }
+
+    // Thông báo đã bật và được cấp quyền chưa
+    boolean notifOk() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return false;
+        if (Build.VERSION.SDK_INT >= 24 && !((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).areNotificationsEnabled()) return false;
+        return true;
+    }
+
+    // Báo kết quả xin quyền thông báo về trang web (Notification.requestPermission)
+    void notifResult(final boolean ok) {
+        runOnUiThread(new Runnable() { public void run() {
+            getBridge().getWebView().evaluateJavascript("if(window.__apkNotifWait)window.__apkNotifWait(" + ok + ")", null);
+        } });
+    }
+
+    void toastOnUi(final String msg) {
+        runOnUiThread(new Runnable() { public void run() {
+            android.widget.Toast.makeText(MainActivity.this, msg, android.widget.Toast.LENGTH_LONG).show();
+        } });
     }
 
     void openIntent(Intent i) {
@@ -347,6 +374,57 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void askPermissions() {
             MainActivity.this.runOnUiThread(new Runnable() { public void run() { askAll(); } });
+        }
+
+        @JavascriptInterface
+        public void requestNotif() {
+            MainActivity.this.runOnUiThread(new Runnable() { public void run() {
+                if (Build.VERSION.SDK_INT >= 33 && MainActivity.this.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                    MainActivity.this.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 103);
+                } else {
+                    notifResult(notifOk());
+                }
+            } });
+        }
+
+        // Lưu tệp (dữ liệu base64) vào thư mục Tải xuống
+        @JavascriptInterface
+        public void saveFile(String b64, String name, String mime) {
+            try {
+                byte[] data = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+                String fn = ((name == null || name.trim().isEmpty()) ? "tep" : name.trim()).replaceAll("[^A-Za-z0-9._-]", "_");
+                if (Build.VERSION.SDK_INT >= 29) {
+                    android.content.ContentValues cv = new android.content.ContentValues();
+                    cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fn);
+                    cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, mime == null ? "application/octet-stream" : mime);
+                    cv.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS);
+                    android.net.Uri uri = MainActivity.this.getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    if (uri == null) throw new java.io.IOException("không tạo được tệp");
+                    java.io.OutputStream os = MainActivity.this.getContentResolver().openOutputStream(uri);
+                    if (os == null) throw new java.io.IOException("không mở được tệp");
+                    try { os.write(data); } finally { os.close(); }
+                } else {
+                    if (MainActivity.this.checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") != PackageManager.PERMISSION_GRANTED) {
+                        MainActivity.this.runOnUiThread(new Runnable() { public void run() {
+                            MainActivity.this.requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 104);
+                        } });
+                        toastOnUi("Hãy cấp quyền bộ nhớ rồi bấm Lưu lại");
+                        return;
+                    }
+                    java.io.File dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
+                    dir.mkdirs();
+                    java.io.FileOutputStream fos = new java.io.FileOutputStream(new java.io.File(dir, fn));
+                    try { fos.write(data); } finally { fos.close(); }
+                }
+                toastOnUi("Đã lưu " + fn + " vào thư mục Tải xuống");
+            } catch (Exception e) {
+                toastOnUi("Không lưu được tệp: " + e.getMessage());
+            }
+        }
+
+        @JavascriptInterface
+        public void toast(String msg) {
+            toastOnUi(msg);
         }
 
         @JavascriptInterface
