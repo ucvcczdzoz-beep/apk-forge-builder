@@ -149,6 +149,55 @@
     paint(s0);
     document.documentElement.appendChild(box);
   }
+  // Trong APK: WebView không có Notification API và không tự lưu tệp blob, nên chuyển sang Java qua ApkNative
+  function saveLink(a) {
+    var href = a.href || '';
+    if (!/^(blob:|data:)/.test(href)) return false;
+    var name = a.getAttribute('download') || 'tep';
+    fetch(href).then(function (r) { return r.blob(); }).then(function (blob) {
+      var fr = new FileReader();
+      fr.onload = function () {
+        var s = String(fr.result);
+        ApkNative.saveFile(s.slice(s.indexOf(',') + 1), name, blob.type || 'application/octet-stream');
+      };
+      fr.readAsDataURL(blob);
+    }).catch(function (err) { ApkNative.toast('Không lưu được tệp: ' + ((err && err.message) || err)); });
+    return true;
+  }
+  function dlHandler(e) {
+    var a = e.target && e.target.closest && e.target.closest('a[download]');
+    if (a && saveLink(a)) { e.preventDefault(); e.stopPropagation(); }
+  }
+  function nativeWeb() {
+    if (!window.ApkNative) return;
+    var granted = function () { try { return !!JSON.parse(ApkNative.status()).notif; } catch (e) { return false; } };
+    var denied = false, waiting = null;
+    function Notif(title, opts) {
+      try { ApkNative.showNotification(String(title), String((opts && opts.body) || '')); } catch (e) {}
+    }
+    Object.defineProperty(Notif, 'permission', { configurable: true, get: function () { return granted() ? 'granted' : (denied ? 'denied' : 'default'); } });
+    Notif.requestPermission = function (cb) {
+      return new Promise(function (resolve) {
+        var done = function (r) { if (typeof cb === 'function') cb(r); resolve(r); };
+        if (granted()) { done('granted'); return; }
+        waiting = function (ok) { waiting = null; denied = !ok; done(ok ? 'granted' : 'denied'); };
+        ApkNative.requestNotif();
+      });
+    };
+    window.__apkNotifWait = function (ok) { if (waiting) waiting(ok); };
+    window.Notification = Notif;
+    if (window.__apkDl) document.removeEventListener('click', window.__apkDl, true);
+    window.__apkDl = dlHandler;
+    document.addEventListener('click', dlHandler, true);
+    var P = HTMLAnchorElement.prototype;
+    if (!P.__apkClick) P.__apkClick = P.click;
+    var origClick = P.__apkClick;
+    P.click = function () {
+      if (this.hasAttribute('download') && saveLink(this)) return;
+      return origClick.apply(this, arguments);
+    };
+  }
+
   function natives() {
     window.apkNotify = function (t, b) { try { if (window.ApkNative) ApkNative.showNotification(String(t), String(b)); } catch (e) {} };
     var syncMedia = function () {
@@ -158,6 +207,7 @@
       } catch (e) {}
     };
     ['play', 'playing', 'pause', 'ended', 'emptied'].forEach(function (ev) { document.addEventListener(ev, syncMedia, true); });
+    nativeWeb();
   }
   natives();
   splash().then(pinGate).then(function () {
