@@ -198,6 +198,78 @@
     };
   }
 
+  // Thông báo phát media có nút điều khiển (chỉ trong APK): theo dõi video/audio đang phát rồi gửi sang Java
+  function nativeMedia() {
+    if (!window.ApkNative) return;
+    var mediaEl = null, mediaOff = false;
+    var handlers = function () { return window.__apkMH || {}; };
+    var playEl = function (m) { var p = m.play(); if (p && p.catch) p.catch(function () {}); };
+    var hide = function () { mediaEl = null; try { ApkNative.hideMedia(); } catch (e) {} };
+    var absUrl = function (u) { try { return new URL(u, location.href).href; } catch (e) { return ''; } };
+    // Ảnh bìa của chính video: ưu tiên metadata artwork lớn nhất của trang, nếu không có thì lấy poster của video
+    var artOf = function (el) {
+      var md = navigator.mediaSession && navigator.mediaSession.metadata;
+      var list = (md && md.artwork) || [], best = '', bestSize = -1;
+      for (var i = 0; i < list.length; i++) {
+        var a = list[i];
+        if (!a || !a.src) continue;
+        var sz = parseInt(String(a.sizes || '0').split('x')[0], 10) || 0;
+        if (sz >= bestSize) { best = a.src; bestSize = sz; }
+      }
+      if (!best && el.poster) best = el.poster;
+      return best ? absUrl(best) : '';
+    };
+    var push = function (el) {
+      var md = navigator.mediaSession && navigator.mediaSession.metadata;
+      var h = handlers();
+      try {
+        ApkNative.showMedia(String((md && md.title) || document.title || 'Đang phát'),
+          String((md && (md.artist || md.album)) || ''), !el.paused, !!h.previoustrack, !!h.nexttrack, artOf(el));
+      } catch (e) {}
+    };
+    var onMedia = function (e) {
+      var el = e.target;
+      if (!el || (el.tagName !== 'VIDEO' && el.tagName !== 'AUDIO')) return;
+      if (e.type === 'ended' || e.type === 'emptied') { if (el === mediaEl) hide(); return; }
+      if (e.type === 'play' || e.type === 'playing') mediaOff = false;
+      if (mediaOff) return;
+      mediaEl = el;
+      push(el);
+    };
+    ['play', 'playing', 'pause', 'ended', 'emptied'].forEach(function (ev) {
+      if (window.__apkMev) document.removeEventListener(ev, window.__apkMev, true);
+      document.addEventListener(ev, onMedia, true);
+    });
+    window.__apkMev = onMedia;
+    // Bắt setActionHandler để biết trang có nút bài trước / bài sau (previoustrack, nexttrack) hay không
+    try {
+      var ms = navigator.mediaSession;
+      if (ms && ms.setActionHandler && !ms.__apkWrapped) {
+        var orig = ms.setActionHandler;
+        ms.setActionHandler = function (action, fn) {
+          var r = orig.call(ms, action, fn);
+          window.__apkMH = window.__apkMH || {};
+          window.__apkMH[action] = fn || null;
+          return r;
+        };
+        ms.__apkWrapped = true;
+      }
+    } catch (e) {}
+    // Java gọi khi người dùng bấm nút trên thông báo, hoặc từ tai nghe / màn hình khóa
+    window.__apkMedia = function (act) {
+      if (act === 'stop') { var s = mediaEl; mediaOff = true; hide(); if (s) s.pause(); return; }
+      var el = (mediaEl && document.contains(mediaEl)) ? mediaEl : null;
+      if (!el) return;
+      var h = handlers();
+      var run = function (k) { try { h[k]({ action: k }); } catch (e) {} };
+      if (act === 'play') playEl(el);
+      else if (act === 'pause') el.pause();
+      else if (act === 'toggle') { if (el.paused) playEl(el); else el.pause(); }
+      else if (act === 'prev') { if (h.previoustrack) run('previoustrack'); else el.currentTime = Math.max(0, el.currentTime - 10); }
+      else if (act === 'next') { if (h.nexttrack) run('nexttrack'); else el.currentTime += 10; }
+    };
+  }
+
   function natives() {
     window.apkNotify = function (t, b) { try { if (window.ApkNative) ApkNative.showNotification(String(t), String(b)); } catch (e) {} };
     var syncMedia = function () {
@@ -208,6 +280,7 @@
     };
     ['play', 'playing', 'pause', 'ended', 'emptied'].forEach(function (ev) { document.addEventListener(ev, syncMedia, true); });
     nativeWeb();
+    nativeMedia();
   }
   natives();
   splash().then(pinGate).then(function () {
