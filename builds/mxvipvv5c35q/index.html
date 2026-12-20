@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<title>LQ SKIN INJECTOR</title>
+<style>
+  :root {
+    --green: #00ff41;
+    --green-dim: #0a8f2e;
+    --amber: #ffb000;
+    --red: #ff3b3b;
+    --cyan: #00e5ff;
+    --panel: rgba(0, 14, 5, 0.85);
+  }
+
+  [hidden], .hidden { display: none !important; }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body { min-height: 100%; }
+
+  body {
+    background: #000;
+    color: var(--green);
+    font-family: Consolas, "Courier New", "Roboto Mono", monospace;
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-text-size-adjust: 100%;
+    overflow-x: hidden;
+  }
+
+  #matrix {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+    opacity: 0.35;
+    pointer-events: none;
+  }
+
+  .scanlines {
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,0) 2px, rgba(0,0,0,0.25) 3px, rgba(0,0,0,0) 4px);
+  }
+
+  .wrap {
+    position: relative;
+    z-index: 1;
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 16px 14px 40px;
+  }
+
+  header { text-align: center; padding: 18px 0 12px; }
+
+  .title {
+    font-size: 26px;
+    font-weight: bold;
+    letter-spacing: 3px;
+    text-shadow: 0 0 8px var(--green), 0 0 18px var(--green-dim);
+    animation: glitch 3s infinite;
+  }
+
+  @keyframes glitch {
+    0%, 90%, 100% { transform: none; text-shadow: 0 0 8px var(--green), 0 0 18px var(--green-dim); }
+    92% { transform: translateX(-2px); text-shadow: 2px 0 var(--red), -2px 0 var(--cyan); }
+    94% { transform: translateX(2px); text-shadow: -2px 0 var(--red), 2px 0 var(--cyan); }
+    96% { transform: none; }
+  }
+
+  .subtitle { color: var(--green-dim); margin-top: 4px; }
+
+  .blink { animation: blink 1s steps(2, start) infinite; }
+  @keyframes blink { to { visibility: hidden; } }
+
+  .status-bar {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    border: 1px solid var(--green-dim);
+    background: var(--panel);
+    padding: 6px 10px;
+    margin: 12px 0 16px;
+    font-size: 12px;
+  }
+  .status-bar b { color: var(--amber); }
+  .status-bar b.ok { color: var(--green); }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--green);
+    box-shadow: 0 0 12px rgba(0, 255, 65, 0.25), inset 0 0 18px rgba(0, 255, 65, 0.05);
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .panel.locked {
+    opacity: 0.4;
+    pointer-events: none;
+    filter: grayscale(0.5);
+  }
+
+  .panel-title {
+    font-size: 16px;
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 10px;
+  }
+
+  .badge {
+    display: inline-block;
+    border: 1px solid var(--green);
+    padding: 0 6px;
+    font-size: 11px;
+    margin-right: 6px;
+    white-space: nowrap;
+  }
+
+  .steps {
+    padding-left: 20px;
+    color: #9dffb5;
+    margin-bottom: 6px;
+  }
+  .steps li { margin-bottom: 6px; }
+  .steps b { color: var(--green); }
+
+  label {
+    display: block;
+    margin: 12px 0 4px;
+    color: var(--green-dim);
+    font-size: 12px;
+    text-transform: uppercase;
+  }
+
+  input[type="text"] {
+    width: 100%;
+    background: #001a08;
+    color: var(--green);
+    border: 1px solid var(--green-dim);
+    padding: 10px;
+    font: inherit;
+    outline: none;
+  }
+  input[type="text"]:focus {
+    border-color: var(--green);
+    box-shadow: 0 0 8px rgba(0, 255, 65, 0.4);
+  }
+  input[type="text"]:disabled { opacity: 0.5; }
+  input::placeholder { color: #185c2a; }
+
+  .btn {
+    display: inline-block;
+    width: 100%;
+    margin-top: 12px;
+    background: transparent;
+    color: var(--green);
+    border: 1px solid var(--green);
+    padding: 10px 14px;
+    font: inherit;
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    text-align: center;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .btn:hover, .btn:active { background: var(--green); color: #000; }
+  .btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+  .btn.secondary { border-color: var(--cyan); color: var(--cyan); }
+  .btn.secondary:hover, .btn.secondary:active { background: var(--cyan); color: #000; }
+  .btn:disabled,
+  .btn:disabled:hover,
+  .btn:disabled:active {
+    opacity: 0.35;
+    cursor: not-allowed;
+    background: transparent;
+    color: var(--green);
+  }
+
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row .btn { width: auto; flex: 1; }
+
+  .cmd-box {
+    background: #000;
+    border: 1px dashed var(--green-dim);
+    padding: 10px;
+    margin-top: 12px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    color: var(--cyan);
+    font-size: 13px;
+  }
+
+  .tree {
+    background: #000;
+    border: 1px solid var(--green-dim);
+    padding: 10px;
+    overflow-x: auto;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--cyan);
+  }
+
+  .sub-card {
+    border: 1px dashed var(--green-dim);
+    background: rgba(0, 30, 10, 0.5);
+    padding: 12px;
+    margin-top: 12px;
+  }
+
+  .sub-title {
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin: 14px 0 6px;
+  }
+  .sub-card .sub-title { margin-top: 0; }
+
+  .file-info {
+    margin-top: 10px;
+    color: var(--cyan);
+    word-break: break-all;
+  }
+
+  .msg { min-height: 1em; font-size: 12px; margin-top: 8px; }
+  .msg-error { color: var(--red); }
+  .msg-warn { color: var(--amber); }
+  .msg-ok { color: var(--green); }
+
+  /* Thanh thông báo kiểu Android (trong trang) */
+  .notif-stack {
+    position: fixed;
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    z-index: 9;
+    max-width: 520px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .toast {
+    pointer-events: auto;
+    background: #262626;
+    color: #fff;
+    border-radius: 20px;
+    padding: 12px 16px 10px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.7);
+    font-family: Roboto, "Segoe UI", system-ui, sans-serif;
+    animation: toastIn 0.25s ease-out;
+  }
+  @keyframes toastIn {
+    from { transform: translateY(-16px); opacity: 0; }
+    to { transform: none; opacity: 1; }
+  }
+  .toast-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: #bdbdbd;
+  }
+  .toast-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    background: var(--green);
+    color: #000;
+    font-size: 9px;
+    font-weight: bold;
+  }
+  .toast-app { font-weight: 500; color: #e0e0e0; }
+  .toast-title { font-weight: bold; font-size: 15px; margin-top: 6px; }
+  .toast-body { color: #bdbdbd; font-size: 13px; margin-top: 2px; }
+  .toast-action {
+    background: none;
+    border: none;
+    color: #fff;
+    font: inherit;
+    font-weight: bold;
+    font-size: 14px;
+    padding: 8px 4px 2px;
+    cursor: pointer;
+  }
+  .toast-input-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    background: #3a3a3a;
+    border-radius: 16px;
+    padding: 4px 4px 4px 16px;
+  }
+  .toast-input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: #fff;
+    font: inherit;
+    font-size: 16px;
+    padding: 10px 0;
+  }
+  .toast-input::placeholder { color: #9e9e9e; }
+  .toast-send {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border: none;
+    border-radius: 50%;
+    background: #4a4a4a;
+    color: #fff;
+    font-size: 20px;
+    cursor: pointer;
+  }
+  .toast-send:active { background: #5a5a5a; }
+  .toast-err { min-height: 1em; font-size: 12px; color: #ff8a80; margin-top: 6px; }
+
+  /* Hộp thoại ghép nối (không còn được mở từ đâu) */
+  .dialog-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .dialog {
+    width: 100%;
+    max-width: 340px;
+    background: #3b3b3b;
+    color: #fff;
+    border-radius: 28px;
+    padding: 24px 24px 16px;
+    font-family: Roboto, "Segoe UI", system-ui, sans-serif;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.7);
+  }
+  .dialog-title { font-size: 22px; font-weight: 500; margin-bottom: 18px; }
+  .dialog-label { color: #bdbdbd; font-size: 14px; margin-top: 12px; }
+  .dialog-input {
+    width: 100%;
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid #9e9e9e;
+    color: #fff;
+    font: inherit;
+    font-size: 26px;
+    letter-spacing: 4px;
+    padding: 6px 0;
+    outline: none;
+  }
+  .dialog-input:focus { border-bottom-color: #fff; }
+  .dialog-input::placeholder { color: #666; letter-spacing: 4px; }
+  .dialog-value { font-size: 18px; margin-top: 4px; word-break: break-all; }
+  .dialog-err { margin-top: 10px; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+  .dialog-btn {
+    background: none;
+    border: none;
+    color: #fff;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 500;
+    padding: 10px 16px;
+    border-radius: 20px;
+    cursor: pointer;
+  }
+  .dialog-btn:hover, .dialog-btn:active { background: rgba(255, 255, 255, 0.08); }
+  .dialog-btn.primary { color: #8ab4f8; }
+
+  .terminal {
+    height: 200px;
+    overflow-y: auto;
+    background: #000;
+    border: 1px solid var(--green);
+    padding: 10px;
+    font-size: 12.5px;
+    word-break: break-word;
+    box-shadow: 0 0 12px rgba(0, 255, 65, 0.2);
+  }
+  .terminal div { margin-bottom: 2px; }
+
+  .ok { color: var(--green); }
+  .info { color: var(--cyan); }
+  .warn { color: var(--amber); }
+  .err { color: var(--red); }
+  .dim { color: var(--green-dim); }
+  .small { font-size: 12px; }
+
+  .footer-note { margin-top: 8px; }
+
+  .mt { margin-top: 8px; }
+
+  @media (max-width: 360px) {
+    .title { font-size: 22px; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="matrix"></canvas>
+<div class="scanlines"></div>
+<div class="notif-stack" id="notifStack" aria-live="polite"></div>
+
+<div class="wrap">
+
+  <header>
+    <div class="title">LQ SKIN INJECTOR</div>
+    <div class="subtitle">// Mod skin Liên Quân · ADB &amp; nạp tệp<span class="blink">_</span></div>
+  </header>
+
+  <div class="status-bar">
+    <span>TRẠNG THÁI: <b id="statusText">CHỜ KẾT NỐI</b></span>
+    <span>GAME: <b>1.64.1</b></span>
+  </div>
+
+  <!-- BƯỚC 1: GHÉP ĐÔI ADB -->
+  <section class="panel" id="step1">
+    <div class="panel-title"><span class="badge">BƯỚC 1/2</span>Ghép đôi ADB (WiFi)</div>
+
+    <ol class="steps">
+      <li>Bật <b>Tùy chọn nhà phát triển</b>: Cài đặt → Giới thiệu điện thoại → nhấn <b>Số bản dựng</b> 7 lần.</li>
+      <li>Trong Tùy chọn nhà phát triển, bật <b>Gỡ lỗi không dây</b>.</li>
+      <li>Vào <b>Gỡ lỗi không dây</b> → chọn <b>Ghép nối thiết bị bằng mã ghép nối</b>.</li>
+      <li>Làm theo thứ tự: nhập địa chỉ ghép nối (A) → nhập mã khi điện thoại báo (B) → nhập địa chỉ kết nối (C).</li>
+    </ol>
+
+    <!-- Bước A: địa chỉ IP:Port ghép nối -->
+    <div class="sub-card" id="stageA">
+      <div class="sub-title">A · Địa chỉ IP và cổng ghép nối</div>
+      <p class="dim small">Lấy ở màn "Ghép nối với thiết bị" trên điện thoại.</p>
+      <input type="text" id="pairAddr" placeholder="vd: 192.168.1.5:37123" autocomplete="off" inputmode="url">
+      <button class="btn" id="btnStageA" type="button">Tiếp →</button>
+      <p class="msg msg-error" id="errA"></p>
+      <p class="ok small hidden" id="doneA"></p>
+    </div>
+
+    <!-- Lệnh ghép đôi -->
+    <div class="sub-card hidden" id="pairArea">
+      <div class="sub-title">Lệnh ghép đôi</div>
+      <div class="cmd-box" id="pairCmdBox"></div>
+      <p class="dim small mt">Chạy lệnh trên máy tính có cài ADB. Thấy "Successfully paired" là xong bước B.</p>
+      <button class="btn secondary" id="btnCopyPair" type="button">Sao chép lệnh ghép đôi</button>
+    </div>
+
+    <!-- Bước C: địa chỉ IP:Port kết nối mới -->
+    <div class="sub-card hidden" id="stageC">
+      <div class="sub-title">C · Địa chỉ IP và cổng kết nối</div>
+      <p class="dim small">Sau khi ghép đôi, điện thoại thoát màn ghép nối. Vào lại màn <b>Gỡ lỗi không dây</b> chính để lấy IP:Port mới.</p>
+      <input type="text" id="connAddr" placeholder="vd: 192.168.1.5:41234" autocomplete="off" inputmode="url">
+      <button class="btn" id="btnStageC" type="button">Tạo lệnh kết nối</button>
+      <p class="msg msg-error" id="errC"></p>
+      <div id="connArea" class="hidden">
+        <div class="cmd-box" id="connCmdBox"></div>
+        <div class="row">
+          <button class="btn secondary" id="btnCopyConn" type="button">Sao chép lệnh</button>
+          <button class="btn" id="btnConfirm" type="button">Đã kết nối OK →</button>
+        </div>
+      </div>
+    </div>
+
+    <button class="btn secondary" id="btnReset" type="button">Làm lại từ đầu</button>
+  </section>
+
+  <!-- BƯỚC 2: NẠP FILE -->
+  <section class="panel locked" id="step2">
+    <div class="panel-title"><span class="badge">BƯỚC 2/2</span>Nạp file skin</div>
+    <p class="dim small" id="lockNote">[LOCKED] Hoàn tất bước 1 để mở.</p>
+
+    <div class="sub-title" style="margin-top:12px">Cấu trúc đường dẫn hợp lệ</div>
+<pre class="tree">Android/
+└─ data/
+   └─ com.garena.game.kgvn/
+      └─ files/
+         └─ Resources/
+            └─ 1.64.1/
+               └─ files/
+                  └─ Resources/</pre>
+
+    <div class="sub-card">
+      <div class="sub-title">Chọn tệp tùy biến</div>
+      <p class="dim small">Hỗ trợ .zip · File zip phải có đủ cấu trúc bên trong</p>
+      <input type="file" id="fileInput" accept=".zip,application/zip" class="hidden">
+      <button class="btn" id="btnPickFile" type="button">Chọn file</button>
+      <div class="file-info" id="fileInfo">&gt; Chưa chọn file</div>
+      <p class="msg" id="zipCheck"></p>
+      <p class="msg msg-error" id="errFile"></p>
+    </div>
+
+    <div class="sub-card">
+      <div class="sub-title">Cài bằng liên kết</div>
+      <p class="dim small">Dán liên kết Google Drive hoặc MediaFire</p>
+      <input type="text" id="linkInput" placeholder="https://drive.google.com/file/d/..." autocomplete="off" inputmode="url">
+      <button class="btn secondary" id="btnLink" type="button">Kiểm tra liên kết</button>
+      <button class="btn hidden" id="btnOpenLink" type="button">Mở để tải</button>
+      <p class="msg msg-warn" id="noteLink"></p>
+      <p class="msg msg-error" id="errLink"></p>
+    </div>
+  </section>
+
+  <!-- NHẬT KÝ -->
+  <section class="panel">
+    <div class="panel-title">&gt; Nhật ký hệ thống</div>
+    <div class="terminal" id="log"></div>
+  </section>
+
+  <p class="dim small footer-note">[!] Chỉ dùng cho mục đích cá nhân. Sửa file game có thể vi phạm điều khoản và rủi ro bị khoá tài khoản.</p>
+
+</div>
+
+<!-- Hộp thoại nhập mã ghép nối (không còn được mở từ đâu) -->
+<div class="dialog-overlay hidden" id="pairDialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+  <div class="dialog">
+    <div class="dialog-title" id="dlgTitle">Ghép nối với thiết bị</div>
+    <div class="dialog-label">Mã ghép nối Wi-Fi</div>
+    <input type="text" id="pairCode" class="dialog-input" placeholder="------" inputmode="numeric" maxlength="6" autocomplete="off">
+    <div class="dialog-label">Địa chỉ IP và cổng</div>
+    <div class="dialog-value" id="dlgAddr"></div>
+    <p class="msg msg-error dialog-err" id="errB"></p>
+    <div class="dialog-actions">
+      <button class="dialog-btn" id="btnDlgCancel" type="button">Hủy</button>
+      <button class="dialog-btn primary" id="btnDlgOk" type="button">Ghép đôi</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const logEl = $('log');
+  const statusEl = $('statusText');
+
+  // ----- Nhật ký -----
+  function pad(n) { return String(n).padStart(2, '0'); }
+
+  function log(msg, type) {
+    const d = new Date();
+    const line = document.createElement('div');
+    line.className = type || 'dim';
+    line.textContent = `[${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}] ${msg}`;
+    logEl.appendChild(line);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function setStatus(text, cls) {
+    statusEl.textContent = text;
+    statusEl.className = cls || '';
+  }
+
+  function showMsg(el, text) { el.textContent = text; }
+
+  // Kiểm tra định dạng IP:Port, trả về chuỗi đã chuẩn hoá hoặc null
+  function parseAddr(value) {
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/.exec(value.trim());
+    if (!m) return null;
+    const octets = m.slice(1, 5).map(Number);
+    const port = Number(m[5]);
+    if (octets.some((n) => n > 255) || port < 1 || port > 65535) return null;
+    return `${octets.join('.')}:${port}`;
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+      document.body.removeChild(ta);
+      return ok;
+    }
+  }
+
+  async function copyAndLog(text) {
+    const ok = await copyText(text);
+    log(ok ? 'Đã sao chép lệnh.' : 'Không sao chép được. Hãy chọn và copy thủ công.', ok ? 'ok' : 'warn');
+  }
+
+  // ----- Thông báo kiểu Android (trong trang) -----
+  const notifStack = $('notifStack');
+  const notifMap = new Map();
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function removeCard(key) {
+    const card = notifMap.get(key);
+    if (card) {
+      card.remove();
+      notifMap.delete(key);
+    }
+  }
+
+  function dismissNotif(key) {
+    removeCard(key);
+    const note = sysNotes.get(key);
+    sysNotes.delete(key);
+    // Thông báo sticky (chờ người dùng thao tác) được gỡ khỏi thanh thông báo điện thoại; thông báo thường vẫn giữ để xem lại
+    if (note && note.sticky) closeSystemNote(key);
+  }
+
+  // ----- Thông báo ra thanh thông báo của điện thoại -----
+  // Cần mở trang qua https:// hoặc localhost (để đăng ký sw.js). Mở bằng file:// thì chỉ còn thông báo trong trang.
+  const sysSupported = 'serviceWorker' in navigator && 'Notification' in window && window.isSecureContext;
+  const swReady = sysSupported
+    ? navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).catch(() => null)
+    : Promise.resolve(null);
+  const sysNotes = new Map(); // key -> {title, body, sticky} của các thông báo trong trang đang hiện
+
+  if (!sysSupported) log('Thông báo ra điện thoại cần mở trang qua https:// hoặc localhost.', 'warn');
+
+  function showSystemNote(key, title, body, sticky) {
+    sysNotes.set(key, { title, body, sticky });
+    if (!sysSupported || Notification.permission !== 'granted') return;
+    swReady.then((reg) => {
+      if (reg && sysNotes.has(key)) reg.showNotification(title, { body, tag: key, requireInteraction: sticky });
+    });
+  }
+
+  function closeSystemNote(key) {
+    swReady
+      .then((reg) => (reg ? reg.getNotifications({ tag: key }) : []))
+      .then((list) => list.forEach((n) => n.close()))
+      .catch(() => {});
+  }
+
+  function requestSystemPermission() {
+    if (!sysSupported || Notification.permission !== 'default') return;
+    Notification.requestPermission().then((p) => {
+      if (p === 'granted') {
+        log('Đã bật thông báo ra điện thoại.', 'ok');
+        sysNotes.forEach((note, key) => showSystemNote(key, note.title, note.body, note.sticky));
+      } else {
+        log('Chưa bật thông báo ra điện thoại. Vẫn xem được thông báo trong trang.', 'warn');
+      }
+    });
+  }
+
+  // sticky: không tự tắt và không tắt khi chạm
+  // action: nút bấm trên thông báo
+  // input: ô nhập ngay trong thông báo, onSubmit(giá trị) trả về lỗi hoặc null
+  function notify(key, title, body, opts = {}) {
+    removeCard(key);
+
+    const card = el('div', 'toast');
+    const head = el('div', 'toast-head');
+    head.append(
+      el('span', 'toast-icon', 'LQ'),
+      el('span', 'toast-app', 'LQ SKIN INJECTOR'),
+      el('span', 'toast-dot', '•'),
+      el('span', 'toast-time', 'vừa xong')
+    );
+    card.append(head, el('div', 'toast-title', title), el('div', 'toast-body', body));
+
+    if (opts.action) {
+      const btn = el('button', 'toast-action', opts.action.label);
+      btn.type = 'button';
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        opts.action.onClick();
+      });
+      card.append(btn);
+    }
+
+    if (opts.input) {
+      const row = el('div', 'toast-input-row');
+      const field = el('input', 'toast-input');
+      field.type = 'text';
+      field.placeholder = opts.input.placeholder || '';
+      field.inputMode = 'numeric';
+      if (opts.input.maxLength) field.maxLength = opts.input.maxLength;
+      field.autocomplete = 'off';
+
+      const send = el('button', 'toast-send', '↑');
+      send.type = 'button';
+      send.setAttribute('aria-label', 'Gửi');
+
+      const err = el('div', 'toast-err');
+      const submit = () => {
+        const msg = opts.input.onSubmit(field.value.trim());
+        err.textContent = msg || '';
+      };
+      send.addEventListener('click', submit);
+      field.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') submit();
+      });
+
+      row.append(field, send);
+      card.append(row, err);
+    }
+
+    if (!opts.sticky) {
+      card.addEventListener('click', () => dismissNotif(key));
+      setTimeout(() => {
+        if (notifMap.get(key) === card) dismissNotif(key);
+      }, 7000);
+    }
+
+    notifMap.set(key, card);
+    notifStack.prepend(card);
+    showSystemNote(key, title, opts.sysBody || body, !!opts.sticky);
+  }
+
+  function startScanNotice() {
+    notify('adb-scan', 'Đang dò ghép nối ADB WiFi',
+      'Bật Gỡ lỗi không dây, sau đó chọn Ghép nối thiết bị bằng mã ghép nối.', { sticky: true });
+  }
+
+  // ----- Bước 1: ADB (A → ô nhập mã trong thông báo → C) -----
+  let pairAddr = '';
+  let pairCmd = '';
+  let connCmd = '';
+
+  const dialog = $('pairDialog');
+
+  function openDialog() {
+    $('dlgAddr').textContent = pairAddr;
+    $('pairCode').value = '';
+    showMsg($('errB'), '');
+    dialog.classList.remove('hidden');
+    $('pairCode').focus();
+    log('Mở hộp thoại nhập mã ghép nối.', 'info');
+  }
+
+  function closeDialog() {
+    dialog.classList.add('hidden');
+  }
+
+  // Nhận mã 6 số, tạo lệnh ghép đôi. Trả về lỗi, hoặc null nếu thành công.
+  function submitPairCode(code) {
+    if (!/^\d{6}$/.test(code)) return 'Mã ghép nối phải gồm đúng 6 chữ số.';
+
+    pairCmd = `adb pair ${pairAddr} ${code}`;
+    $('pairCmdBox').textContent = '$ ' + pairCmd;
+    $('pairArea').classList.remove('hidden');
+    $('stageC').classList.remove('hidden');
+
+    dismissNotif('adb-code');
+    notify('adb-done', 'Đã tạo lệnh ghép đôi', 'Chạy lệnh trên máy tính. Thấy "Successfully paired" thì làm bước C.');
+    log('Đã nhận mã ghép nối. Chạy lệnh ghép đôi trên máy tính.', 'info');
+    return null;
+  }
+
+  // A: địa chỉ IP:Port ghép nối
+  $('btnStageA').addEventListener('click', () => {
+    const err = $('errA');
+    showMsg(err, '');
+    const addr = parseAddr($('pairAddr').value);
+    if (!addr) { showMsg(err, 'Địa chỉ ghép nối không hợp lệ (vd: 192.168.1.5:37123).'); return; }
+
+    pairAddr = addr;
+    $('pairAddr').disabled = true;
+    $('btnStageA').disabled = true;
+    $('doneA').textContent = `✓ Địa chỉ ghép nối: ${addr}`;
+    $('doneA').classList.remove('hidden');
+
+    dismissNotif('adb-scan');
+    notify('adb-code', 'Đã phát hiện mã ghép đôi', 'Nhập mã ngay trong thông báo để ghép đôi ADB.', {
+      sticky: true,
+      sysBody: 'Mở trang LQ SKIN INJECTOR để nhập mã ghép đôi.',
+      input: { placeholder: 'Mã ghép đôi', maxLength: 6, onSubmit: submitPairCode }
+    });
+    log(`Đã nhận ${addr}. Chờ điện thoại báo "Nhập mã ghép đôi".`, 'info');
+  });
+
+  // Hộp thoại cũ: đóng khi bấm Hủy hoặc chạm ra ngoài
+  $('btnDlgCancel').addEventListener('click', closeDialog);
+  dialog.addEventListener('click', (e) => { if (e.target === dialog) closeDialog(); });
+
+  $('btnDlgOk').addEventListener('click', () => {
+    const msg = submitPairCode($('pairCode').value.trim());
+    showMsg($('errB'), msg || '');
+    if (!msg) closeDialog();
+  });
+
+  $('btnCopyPair').addEventListener('click', () => copyAndLog(pairCmd));
+
+  // C: địa chỉ IP:Port kết nối mới
+  $('btnStageC').addEventListener('click', () => {
+    const err = $('errC');
+    showMsg(err, '');
+    const conn = parseAddr($('connAddr').value);
+    if (!conn) { showMsg(err, 'Địa chỉ kết nối không hợp lệ (vd: 192.168.1.5:41234).'); return; }
+
+    connCmd = `adb connect ${conn}`;
+    $('connCmdBox').textContent = '$ ' + connCmd;
+    $('connArea').classList.remove('hidden');
+    notify('adb-connect', 'Đã tạo lệnh kết nối', 'Chạy lệnh trên máy tính. Kết nối xong thì bấm "Đã kết nối OK".');
+    log('Đã tạo lệnh kết nối. Chạy trên máy tính.', 'info');
+  });
+
+  $('btnCopyConn').addEventListener('click', () => copyAndLog(connCmd));
+
+  $('btnConfirm').addEventListener('click', () => {
+    setStatus('ĐÃ XÁC NHẬN ADB', 'ok');
+    $('step2').classList.remove('locked');
+    $('lockNote').classList.add('hidden');
+    ['adb-scan', 'adb-code', 'adb-done', 'adb-connect'].forEach((key) => dismissNotif(key));
+    notify('adb-ok', 'ADB sẵn sàng', 'Mở bước 2: nạp file skin.');
+    log('Bạn xác nhận đã ghép đôi và kết nối ADB.', 'ok');
+    log('Trang không kiểm tra được kết nối thật. Nếu lệnh lỗi, hãy làm lại từ bước A.', 'warn');
+    $('step2').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  $('btnReset').addEventListener('click', () => {
+    pairAddr = '';
+    pairCmd = '';
+    connCmd = '';
+
+    $('pairAddr').value = '';
+    $('pairAddr').disabled = false;
+    $('btnStageA').disabled = false;
+    $('connAddr').value = '';
+    closeDialog();
+
+    ['doneA', 'pairArea', 'stageC', 'connArea'].forEach((id) => $(id).classList.add('hidden'));
+    ['errA', 'errB', 'errC'].forEach((id) => showMsg($(id), ''));
+    [...notifMap.keys()].forEach((key) => dismissNotif(key));
+    startScanNotice();
+
+    setStatus('CHỜ KẾT NỐI');
+    $('step2').classList.add('locked');
+    $('lockNote').classList.remove('hidden');
+    log('Đã làm lại từ bước A.', 'warn');
+  });
+
+  // ----- Bước 2: nạp file .zip -----
+  $('btnPickFile').addEventListener('click', () => $('fileInput').click());
+
+  // Đường dẫn bắt buộc bên trong zip (theo sơ đồ)
+  const SKIN_PATH = ['Android', 'data', 'com.garena.game.kgvn', 'files', 'Resources', '1.64.1', 'files', 'Resources'];
+
+  // Đọc danh sách tên mục trong zip từ phần cuối file (không tải cả file vào bộ nhớ)
+  async function readZipNames(file) {
+    const tailSize = Math.min(file.size, 22 + 0xffff);
+    const tail = new DataView(await file.slice(file.size - tailSize).arrayBuffer());
+
+    let eocd = -1;
+    for (let i = tail.byteLength - 22; i >= 0; i--) {
+      if (tail.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('không tìm thấy cấu trúc ZIP, file có thể hỏng');
+
+    const count = tail.getUint16(eocd + 10, true);
+    const cdSize = tail.getUint32(eocd + 12, true);
+    const cdOffset = tail.getUint32(eocd + 16, true);
+    if (count === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+      throw new Error('ZIP64 chưa được hỗ trợ');
+    }
+
+    const cdBuf = await file.slice(cdOffset, cdOffset + cdSize).arrayBuffer();
+    const cd = new DataView(cdBuf);
+    const bytes = new Uint8Array(cdBuf);
+    const decoder = new TextDecoder('utf-8');
+    const names = [];
+    let p = 0;
+    for (let n = 0; n < count; n++) {
+      if (p + 46 > cd.byteLength || cd.getUint32(p, true) !== 0x02014b50) break;
+      const nameLen = cd.getUint16(p + 28, true);
+      const extraLen = cd.getUint16(p + 30, true);
+      const commentLen = cd.getUint16(p + 32, true);
+      names.push(decoder.decode(bytes.subarray(p + 46, p + 46 + nameLen)).replace(/\\/g, '/'));
+      p += 46 + nameLen + extraLen + commentLen;
+    }
+    return names;
+  }
+
+  // Trả về đoạn đường dẫn đầu tiên bị thiếu, hoặc null nếu đủ
+  function findMissingLevel(names) {
+    let prefix = '';
+    for (const seg of SKIN_PATH) {
+      prefix += seg + '/';
+      if (!names.some((n) => n.includes(prefix))) return prefix;
+    }
+    return null;
+  }
+
+  let zipCheckId = 0;
+
+  function clearZipCheck() {
+    zipCheckId++;
+    const out = $('zipCheck');
+    out.className = 'msg';
+    out.textContent = '';
+  }
+
+  async function inspectZip(file) {
+    const id = ++zipCheckId;
+    const out = $('zipCheck');
+    out.className = 'msg';
+    out.textContent = 'Đang đọc cấu trúc zip...';
+    log(`Đang đọc cấu trúc zip: ${file.name}`, 'info');
+
+    try {
+      const names = await readZipNames(file);
+      if (id !== zipCheckId) return;
+
+      const files = names.filter((n) => !n.endsWith('/'));
+      const missing = findMissingLevel(names);
+
+      if (!missing) {
+        out.className = 'msg msg-ok';
+        out.textContent = `✓ Cấu trúc đường dẫn đủ (${files.length} tệp trong zip).`;
+        log('Cấu trúc đường dẫn hợp lệ.', 'ok');
+        return;
+      }
+
+      const onlyNested = files.length > 0 && files.every((n) => /\.zip$/i.test(n));
+      const text = onlyNested
+        ? 'Zip chỉ chứa file .zip lồng bên trong. Trang chưa đọc được zip lồng; hãy giải nén rồi nén lại đúng cấu trúc.'
+        : `✗ Thiếu thư mục: ${missing}`;
+      out.className = 'msg msg-error';
+      out.textContent = text;
+      log(text, 'err');
+    } catch (err) {
+      if (id !== zipCheckId) return;
+      const text = `✗ Không đọc được zip: ${err.message}`;
+      out.className = 'msg msg-error';
+      out.textContent = text;
+      log(text, 'err');
+    }
+  }
+
+  $('fileInput').addEventListener('change', (e) => {
+    const errEl = $('errFile');
+    showMsg(errEl, '');
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+
+    if (!/\.zip$/i.test(file.name)) {
+      clearZipCheck();
+      showMsg(errEl, 'Chỉ hỗ trợ file .zip.');
+      log(`Từ chối "${file.name}": không phải .zip.`, 'err');
+      e.target.value = '';
+      return;
+    }
+    if (file.size === 0) {
+      clearZipCheck();
+      showMsg(errEl, 'File rỗng, hãy chọn file khác.');
+      log(`Từ chối "${file.name}": file rỗng.`, 'err');
+      e.target.value = '';
+      return;
+    }
+
+    const mb = (file.size / 1024 / 1024).toFixed(2);
+    $('fileInfo').textContent = `> ${file.name} (${mb} MB)`;
+    log(`Đã nạp tệp: ${file.name} (${mb} MB).`, 'ok');
+    inspectZip(file);
+  });
+
+  // ----- Bước 2: liên kết Drive / MediaFire -----
+  const ALLOWED_HOSTS = ['drive.google.com', 'mediafire.com'];
+
+  function checkLink(raw) {
+    let u;
+    try { u = new URL(raw.trim()); } catch { return null; }
+    if (u.protocol !== 'https:') return null;
+    const host = u.hostname.toLowerCase();
+    const ok = ALLOWED_HOSTS.some((h) => host === h || host.endsWith('.' + h));
+    return ok ? u.href : null;
+  }
+
+  let linkUrl = '';
+
+  $('btnLink').addEventListener('click', () => {
+    const errEl = $('errLink');
+    const noteEl = $('noteLink');
+    showMsg(errEl, '');
+    showMsg(noteEl, '');
+
+    const href = checkLink($('linkInput').value);
+    if (!href) {
+      showMsg(errEl, 'Liên kết phải bắt đầu bằng https:// và thuộc Google Drive hoặc MediaFire.');
+      return;
+    }
+
+    linkUrl = href;
+    $('btnOpenLink').classList.remove('hidden');
+    showMsg(noteEl, 'Trình duyệt không tự tải được file từ Drive/MediaFire (giới hạn CORS). Bấm "Mở để tải", tải file về máy rồi chọn ở mục trên.');
+    log('Liên kết hợp lệ. Hãy tải file về rồi nạp bằng "Chọn file".', 'warn');
+  });
+
+  $('btnOpenLink').addEventListener('click', () => {
+    if (linkUrl) window.open(linkUrl, '_blank', 'noopener');
+  });
+
+  // ----- Hiệu ứng nền Matrix -----
+  const canvas = $('matrix');
+  const ctx = canvas.getContext('2d');
+  const GLYPHS = '01ABCDEF<>/{}[]#$%&*+=';
+  const FS = 14;
+  let drops = [];
+
+  function resizeCanvas() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    const cols = Math.ceil(canvas.width / FS);
+    drops = Array.from({ length: cols }, () => Math.random() * -40);
+  }
+
+  function drawMatrix() {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#00ff41';
+    ctx.font = FS + 'px monospace';
+    for (let i = 0; i < drops.length; i++) {
+      const ch = GLYPHS[Math.floor(Math.random() * GLYPHS.length)];
+      ctx.fillText(ch, i * FS, drops[i] * FS);
+      if (drops[i] * FS > canvas.height && Math.random() > 0.975) drops[i] = 0;
+      drops[i]++;
+    }
+  }
+
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!reduceMotion) setInterval(drawMatrix, 60);
+
+  // Trình duyệt chỉ cho hỏi quyền thông báo sau một lần chạm, nên hỏi ở lần chạm đầu tiên
+  if (sysSupported && Notification.permission === 'default') {
+    document.addEventListener('click', requestSystemPermission, { once: true });
+  }
+
+  // ----- Khởi động -----
+  log('Khởi động LQ SKIN INJECTOR...', 'info');
+  log('Bước 1: ghép đôi ADB để mở bước 2.', 'warn');
+  startScanNotice();
+})();
+</script>
+</body>
+</html>
