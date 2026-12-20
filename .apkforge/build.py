@@ -222,7 +222,6 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        askRuntime();
         getBridge().getWebView().addJavascriptInterface(new NativeBridge(), "ApkNative");
     }
 
