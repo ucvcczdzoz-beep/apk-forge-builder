@@ -162,7 +162,6 @@
   natives();
   splash().then(pinGate).then(function () {
     if (C.target) { location.replace(C.target); return; }
-    if (C.enc) decryptHtml(C.enc).then(function (h) { document.open(); document.write(h); document.close(); guards(); natives(); permGuide(); });
-    else permGuide();
+    if (C.enc) decryptHtml(C.enc).then(function (h) { document.open(); document.write(h); document.close(); guards(); natives(); });
   });
 })();
