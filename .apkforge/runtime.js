@@ -8,6 +8,7 @@
   function addStyle(css) { var s = document.createElement('style'); s.textContent = css; (document.head || document.documentElement).appendChild(s); }
   function mk(tag, css, html) { var e = document.createElement(tag); if (css) e.style.cssText = css; if (html) e.innerHTML = html; return e; }
 
+  function guards() {
   if (SEC.crash) {
     var logErr = function (m) { try { var a = JSON.parse(ls('__apk_errors') || '[]'); a.push({ t: Date.now(), m: String(m).slice(0, 400) }); ls('__apk_errors', JSON.stringify(a.slice(-50))); } catch (e) {} };
     window.addEventListener('error', function (e) { logErr(e.message + ' @' + e.filename + ':' + e.lineno); });
@@ -19,6 +20,15 @@
     ['contextmenu', 'copy', 'cut', 'selectstart', 'dragstart'].forEach(function (ev) {
       document.addEventListener(ev, function (e) { if (!okTarget(e.target)) e.preventDefault(); }, true);
     });
+  }
+  }
+  guards();
+
+  function decryptHtml(E) {
+    var b = function (s) { var r = atob(s), u = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) u[i] = r.charCodeAt(i); return u; };
+    return crypto.subtle.importKey('raw', b(E.k), 'AES-GCM', false, ['decrypt']).then(function (key) {
+      return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b(E.iv) }, key, b(E.ct));
+    }).then(function (buf) { return new TextDecoder().decode(buf); });
   }
 
   function splash() {
@@ -47,7 +57,6 @@
         }
       } else {
         var al = { left: 'left', right: 'right', center: 'center' }[S.pos] || 'center';
-        ov.appendChild(mk('div', 'padding:0 28px;text-align:' + al + ';font-size:34px;font-weight:800;letter-spacing:.3px', (C.appName || '').replace(/</g, '&lt;')));
         var L = S.loader || 'spinner-text', lo = mk('div', 'position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 56px);display:flex;flex-direction:column;align-items:center;gap:12px;font-size:15px;opacity:.9');
         addStyle('@keyframes apkspin{to{transform:rotate(360deg)}}@keyframes apkdot{0%,80%,100%{transform:scale(.4);opacity:.4}40%{transform:scale(1);opacity:1}}@keyframes apkbar{0%{left:-40%}100%{left:100%}}');
         var spin = '<div style="width:34px;height:34px;border:4px solid currentColor;border-top-color:transparent;border-radius:50%;animation:apkspin .8s linear infinite;opacity:.9"></div>';
@@ -101,5 +110,19 @@
     });
   }
 
-  splash().then(pinGate).then(function () { if (C.target) location.replace(C.target); });
+  function natives() {
+    window.apkNotify = function (t, b) { try { if (window.ApkNative) ApkNative.showNotification(String(t), String(b)); } catch (e) {} };
+    var syncMedia = function () {
+      try {
+        var on = [].some.call(document.querySelectorAll('video,audio'), function (m) { return !m.paused && !m.ended; });
+        if (window.ApkNative) ApkNative.keepAlive(!!on);
+      } catch (e) {}
+    };
+    ['play', 'playing', 'pause', 'ended', 'emptied'].forEach(function (ev) { document.addEventListener(ev, syncMedia, true); });
+  }
+  natives();
+  splash().then(pinGate).then(function () {
+    if (C.target) { location.replace(C.target); return; }
+    if (C.enc) decryptHtml(C.enc).then(function (h) { document.open(); document.write(h); document.close(); guards(); natives(); });
+  });
 })();
