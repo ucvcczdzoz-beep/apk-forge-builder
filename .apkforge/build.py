@@ -56,14 +56,23 @@ elif mode == 'url':
 else:
     raise SystemExit('Che do khong ho tro: ' + mode)
 
+PYEXT = Path('/tmp/apkforge-pyext')
+def need(mod, pkg):
+    try:
+        return __import__(mod)
+    except ImportError:
+        sh('python3 -m pip install --quiet --break-system-packages --target %s %s' % (PYEXT, pkg))
+        if str(PYEXT) not in sys.path:
+            sys.path.insert(0, str(PYEXT))
+        import importlib
+        importlib.invalidate_caches()
+        return __import__(mod)
+
 # ---------- 1b. Chống sao chép: mã hoá HTML trong APK (giải mã khi chạy) ----------
 ENC = None
 if mode == 'html' and cfg.get('security', {}).get('anticopy'):
-    try:
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    except ImportError:
-        sh('python3 -m pip install --quiet --break-system-packages cryptography')
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    need('cryptography', 'cryptography')
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     import base64, secrets
     key_, iv_ = secrets.token_bytes(32), secrets.token_bytes(12)
     ct_ = AESGCM(key_).encrypt(iv_, (www / 'index.html').read_bytes(), None)
@@ -158,10 +167,7 @@ if not cfg.get('topbar', True):
 # ---------- 6b. Màn hình chờ hệ thống: thay logo mặc định (splash.png) của Capacitor ----------
 spl0 = cfg.get('splash', {})
 if spl0.get('on'):
-    try:
-        import PIL  # noqa: F401
-    except ImportError:
-        sh('python3 -m pip install --quiet --break-system-packages pillow')
+    need('PIL', 'pillow')
     from PIL import Image, ImageOps
 
     def _splash_png(w, h):
@@ -305,13 +311,7 @@ else:
 # ---------- 7. Icon ----------
 icon = B / 'icon.png'
 if icon.exists():
-    try:
-        import PIL  # noqa: F401
-    except ImportError:
-        sh('python3 -m pip install --quiet pillow || python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet --user --break-system-packages pillow')
-        import importlib, site
-        importlib.invalidate_caches()
-        sys.path.append(site.getusersitepackages())
+    need('PIL', 'pillow')
     from PIL import Image, ImageDraw
     src = Image.open(icon).convert('RGBA')
     for dpi, px in {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}.items():
