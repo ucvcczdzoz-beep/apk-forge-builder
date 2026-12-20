@@ -182,19 +182,30 @@ if spl0.get('on'):
         land = 'land' in p.parent.name
         _splash_png(*((1920, 1080) if land else (1080, 1920))).save(p)
 
-# ---------- 6c. Quyền, thông báo và phát video nền (MainActivity + dịch vụ chạy nền) ----------
+# ---------- 6c. Quyền, thông báo, chạy nền (MainActivity + dịch vụ chạy nền) ----------
 RT = {'CAMERA', 'RECORD_AUDIO', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS', 'READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_CALENDAR', 'WRITE_CALENDAR', 'CALL_PHONE', 'READ_PHONE_STATE', 'READ_CONTACTS', 'WRITE_CONTACTS', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CALL_LOG'}
-rt = sorted({p for k in cfg.get('permissions', []) for p in P.get(k, []) if p in RT})
+DECL = {p for k in cfg.get('permissions', []) for p in P.get(k, [])}
+rt = sorted(DECL & RT)
+NOTIF = 'POST_NOTIFICATIONS' in DECL
+BATTERY = 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS' in DECL
 BG = 'bgKeep' in cfg.get('permissions', [])
+BGLOC = 'ACCESS_BACKGROUND_LOCATION' in DECL
+EXACT = 'SCHEDULE_EXACT_ALARM' in DECL
 JAVA_MAIN = r'''package {PKG};
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
@@ -202,17 +213,74 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     static final String CH = "apk_main";
     static final boolean BG = {BG};
+    static final boolean BGLOC = {BGLOC};
+    static final boolean EXACT = {EXACT};
+    static final boolean NOTIF = {NOTIF};
+    static final boolean BATTERY = {BATTERY};
     static final String[] RT = new String[]{ {RT} };
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        askRuntime();
+        getBridge().getWebView().addJavascriptInterface(new NativeBridge(), "ApkNative");
+    }
+
+    static boolean applies(String p) {
+        int sdk = Build.VERSION.SDK_INT;
+        if (p.endsWith("POST_NOTIFICATIONS")) return sdk >= 33;
+        if (p.contains("READ_MEDIA_")) return sdk >= 33;
+        if (p.endsWith("READ_EXTERNAL_STORAGE")) return sdk < 33;
+        return true;
+    }
+
+    // Xin tất cả quyền runtime còn thiếu. Trả về true nếu có hộp thoại được mở.
+    boolean askRuntime() {
         java.util.ArrayList<String> need = new java.util.ArrayList<String>();
         for (String p : RT) {
-            if (checkSelfPermission(p) != android.content.pm.PackageManager.PERMISSION_GRANTED) need.add(p);
+            if (applies(p) && checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) need.add(p);
         }
-        if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 101);
-        getBridge().getWebView().addJavascriptInterface(new NativeBridge(), "ApkNative");
+        if (need.isEmpty()) return false;
+        requestPermissions(need.toArray(new String[0]), 101);
+        return true;
+    }
+
+    // Quyền phải xin riêng: vị trí khi chạy nền (Android 11+)
+    void askSpecial() {
+        if (BGLOC && Build.VERSION.SDK_INT >= 29
+                && checkSelfPermission("android.permission.ACCESS_FINE_LOCATION") == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission("android.permission.ACCESS_BACKGROUND_LOCATION") != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.ACCESS_BACKGROUND_LOCATION"}, 102);
+            return;
+        }
+        askExact();
+    }
+
+    // Báo thức chính xác (Android 12+): phải mở màn hình cài đặt
+    void askExact() {
+        if (EXACT && Build.VERSION.SDK_INT >= 31) {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (!am.canScheduleExactAlarms()) openIntent(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName())));
+        }
+    }
+
+    void askAll() {
+        if (!askRuntime()) askSpecial();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 101) askSpecial();
+        else if (requestCode == 102) askExact();
+    }
+
+    void openIntent(Intent i) {
+        try {
+            startActivity(i);
+        } catch (Exception e) {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+        }
     }
 
     @Override
@@ -257,6 +325,86 @@ public class MainActivity extends BridgeActivity {
                 MainActivity.this.stopService(i);
             }
         }
+
+        @JavascriptInterface
+        public String status() {
+            StringBuilder miss = new StringBuilder();
+            for (String p : RT) {
+                if (applies(p) && MainActivity.this.checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) {
+                    if (miss.length() > 0) miss.append(',');
+                    miss.append('"').append(p.replace("android.permission.", "")).append('"');
+                }
+            }
+            NotificationManager nm = (NotificationManager) MainActivity.this.getSystemService(Context.NOTIFICATION_SERVICE);
+            boolean notif = !NOTIF || Build.VERSION.SDK_INT < 33 || MainActivity.this.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
+            if (NOTIF && Build.VERSION.SDK_INT >= 24) notif = notif && nm.areNotificationsEnabled();
+            PowerManager pm = (PowerManager) MainActivity.this.getSystemService(Context.POWER_SERVICE);
+            boolean battery = !BATTERY || Build.VERSION.SDK_INT < 23 || pm.isIgnoringBatteryOptimizations(MainActivity.this.getPackageName());
+            boolean bgLoc = !BGLOC || Build.VERSION.SDK_INT < 29 || MainActivity.this.checkSelfPermission("android.permission.ACCESS_BACKGROUND_LOCATION") == PackageManager.PERMISSION_GRANTED;
+            boolean exact = !EXACT || Build.VERSION.SDK_INT < 31 || ((AlarmManager) MainActivity.this.getSystemService(Context.ALARM_SERVICE)).canScheduleExactAlarms();
+            return "{\"notif\":" + notif + ",\"battery\":" + battery + ",\"bgLoc\":" + bgLoc + ",\"exact\":" + exact + ",\"auto\":" + BG + ",\"missing\":[" + miss + "]}";
+        }
+
+        @JavascriptInterface
+        public void askPermissions() {
+            MainActivity.this.runOnUiThread(new Runnable() { public void run() { askAll(); } });
+        }
+
+        @JavascriptInterface
+        public void openAppSettings() {
+            MainActivity.this.runOnUiThread(new Runnable() { public void run() {
+                openIntent(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + MainActivity.this.getPackageName())));
+            } });
+        }
+
+        @JavascriptInterface
+        public void openNotifSettings() {
+            MainActivity.this.runOnUiThread(new Runnable() { public void run() {
+                Intent i = Build.VERSION.SDK_INT >= 26
+                    ? new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, MainActivity.this.getPackageName())
+                    : new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + MainActivity.this.getPackageName()));
+                openIntent(i);
+            } });
+        }
+
+        @JavascriptInterface
+        public void askBattery() {
+            MainActivity.this.runOnUiThread(new Runnable() { public void run() {
+                openIntent(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + MainActivity.this.getPackageName())));
+            } });
+        }
+
+        @JavascriptInterface
+        public void openExactAlarm() {
+            MainActivity.this.runOnUiThread(new Runnable() { public void run() {
+                openIntent(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + MainActivity.this.getPackageName())));
+            } });
+        }
+
+        @JavascriptInterface
+        public void openAutostart() {
+            MainActivity.this.runOnUiThread(new Runnable() { public void run() {
+                String[][] known = {
+                    {"com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
+                    {"com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
+                    {"com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"},
+                    {"com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
+                    {"com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"},
+                    {"com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+                    {"com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity"}
+                };
+                for (String[] k : known) {
+                    try {
+                        Intent i = new Intent();
+                        i.setComponent(new ComponentName(k[0], k[1]));
+                        MainActivity.this.startActivity(i);
+                        return;
+                    } catch (Exception e) {
+                    }
+                }
+                openIntent(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + MainActivity.this.getPackageName())));
+            } });
+        }
     }
 }
 '''
@@ -297,7 +445,7 @@ mains = list((A / 'app' / 'src' / 'main' / 'java').rglob('MainActivity.java'))
 if mains:
     mp = mains[0]
     pkg = re.search(r'^package\s+([\w.]+);', mp.read_text('utf-8'), re.M).group(1)
-    mp.write_text(JAVA_MAIN.replace('{PKG}', pkg).replace('{RT}', ', '.join('"android.permission.%s"' % p for p in rt)).replace('{BG}', 'true' if BG else 'false'), 'utf-8')
+    mp.write_text(JAVA_MAIN.replace('{PKG}', pkg).replace('{RT}', ', '.join('"android.permission.%s"' % p for p in rt)).replace('{BG}', 'true' if BG else 'false').replace('{BGLOC}', 'true' if BGLOC else 'false').replace('{EXACT}', 'true' if EXACT else 'false').replace('{NOTIF}', 'true' if NOTIF else 'false').replace('{BATTERY}', 'true' if BATTERY else 'false'), 'utf-8')
     (mp.parent / 'KeepService.java').write_text(JAVA_KEEP.replace('{PKG}', pkg), 'utf-8')
     mf = A / 'app' / 'src' / 'main' / 'AndroidManifest.xml'
     ms = mf.read_text('utf-8')
