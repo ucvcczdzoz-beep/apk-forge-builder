@@ -110,6 +110,45 @@
     });
   }
 
+  function permGuide() {
+    if (!window.ApkNative) return;
+    try { if (localStorage.getItem('apk_perm_skip') === '1') return; } catch (e) {}
+    var PL = { CAMERA: 'Camera', RECORD_AUDIO: 'Micro', ACCESS_FINE_LOCATION: 'Vị trí', ACCESS_COARSE_LOCATION: 'Vị trí', POST_NOTIFICATIONS: 'Thông báo', READ_MEDIA_IMAGES: 'Ảnh', READ_MEDIA_VIDEO: 'Video', READ_MEDIA_AUDIO: 'Âm thanh', READ_EXTERNAL_STORAGE: 'Bộ nhớ', CALL_PHONE: 'Gọi điện', READ_PHONE_STATE: 'Điện thoại', READ_CONTACTS: 'Danh bạ', WRITE_CONTACTS: 'Danh bạ', READ_SMS: 'SMS', SEND_SMS: 'SMS', RECEIVE_SMS: 'SMS', READ_CALL_LOG: 'Nhật ký cuộc gọi', READ_CALENDAR: 'Lịch', WRITE_CALENDAR: 'Lịch' };
+    var st = function () { try { return JSON.parse(ApkNative.status()); } catch (e) { return null; } };
+    var ok = function (s) { return !!s && s.notif && s.battery && s.bgLoc && s.exact && s.missing.length === 0; };
+    var s0 = st(); if (!s0 || ok(s0)) return;
+    var box = mk('div', 'position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);z-index:2147483600;background:#1b1d2a;color:#fff;border-radius:20px;padding:18px;font-family:sans-serif;box-shadow:0 14px 40px rgba(0,0,0,.5);max-height:70vh;overflow:auto');
+    var btn = function (label, fn, primary) {
+      var b = mk('button', 'border:0;border-radius:14px;padding:11px 14px;font-size:14px;color:#fff;background:' + (primary ? '#7c5cff' : 'rgba(255,255,255,.14)'), label);
+      b.onclick = fn; return b;
+    };
+    var paint = function (s) {
+      var seen = {}, names = [];
+      s.missing.forEach(function (m) { var n = PL[m] || m; if (!seen[n]) { seen[n] = 1; names.push(n); } });
+      var lines = [];
+      if (names.length) lines.push('• Quyền còn thiếu: ' + names.join(', '));
+      if (!s.notif) lines.push('• Thông báo: chưa bật');
+      if (!s.battery) lines.push('• Chạy nền: chưa cho phép');
+      if (!s.bgLoc) lines.push('• Vị trí khi chạy nền: chọn "Luôn cho phép"');
+      if (!s.exact) lines.push('• Báo thức chính xác: chưa cho phép');
+      box.innerHTML = '';
+      box.appendChild(mk('div', 'font-size:17px;font-weight:700;margin-bottom:8px', 'Cấp quyền để ứng dụng chạy đúng'));
+      box.appendChild(mk('div', 'font-size:14px;line-height:1.6;opacity:.9;margin-bottom:12px', lines.join('<br>')));
+      var row = mk('div', 'display:flex;flex-wrap:wrap;gap:8px');
+      if (!ok(s)) row.appendChild(btn('Cấp tất cả quyền', function () { ApkNative.askPermissions(); setTimeout(check, 2000); }, true));
+      row.appendChild(btn('Mở cài đặt ứng dụng', function () { ApkNative.openAppSettings(); setTimeout(check, 2000); }));
+      if (!s.battery) row.appendChild(btn('Cho phép chạy nền', function () { ApkNative.askBattery(); setTimeout(check, 2000); }));
+      if (!s.exact) row.appendChild(btn('Báo thức chính xác', function () { ApkNative.openExactAlarm(); setTimeout(check, 2000); }));
+      if (s.auto) row.appendChild(btn('Tự khởi chạy', function () { ApkNative.openAutostart(); }));
+      row.appendChild(btn('Để sau', function () { box.remove(); }));
+      row.appendChild(btn('Không hiện nữa', function () { try { localStorage.setItem('apk_perm_skip', '1'); } catch (e) {} box.remove(); }));
+      box.appendChild(row);
+    };
+    var check = function () { if (!box.isConnected) return; var s = st(); if (!s) return; if (ok(s)) { box.remove(); return; } paint(s); };
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
+    paint(s0);
+    document.documentElement.appendChild(box);
+  }
   function natives() {
     window.apkNotify = function (t, b) { try { if (window.ApkNative) ApkNative.showNotification(String(t), String(b)); } catch (e) {} };
     var syncMedia = function () {
@@ -123,6 +162,7 @@
   natives();
   splash().then(pinGate).then(function () {
     if (C.target) { location.replace(C.target); return; }
-    if (C.enc) decryptHtml(C.enc).then(function (h) { document.open(); document.write(h); document.close(); guards(); natives(); });
+    if (C.enc) decryptHtml(C.enc).then(function (h) { document.open(); document.write(h); document.close(); guards(); natives(); permGuide(); });
+    else permGuide();
   });
 })();
