@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f0f0f">
+<title>Phát Nhanh</title>
+<style>
+:root{--bg:#0f0f0f;--t:#f1f1f1;--m:#aaa;--a:#1fc78a;--s:#262626}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--t);font:15px/1.35 Roboto,"Segoe UI",Arial,sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+.hidden{display:none!important}
+#app{height:100%;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+/* Trình phát */
+#player{background:#000;flex:none}
+#player.mini{position:fixed;right:10px;bottom:calc(72px + env(safe-area-inset-bottom));width:200px;z-index:20;border-radius:10px;overflow:hidden;box-shadow:0 6px 20px #000c}
+.pbox{position:relative;width:100%;aspect-ratio:16/9;background:#000}
+.pbox>*{position:absolute;inset:0;width:100%;height:100%;border:0}
+.pinfo{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--bg)}
+.ptitle{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pbtns{display:flex;gap:6px}
+.pbtns button,.ib{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--s);font-size:15px}
+#player.mini .ptitle,#player.mini .full-only{display:none!important}
+#player.mini .pinfo{justify-content:space-around;padding:4px;background:#000}
+/* Tìm kiếm & chip */
+.top{display:flex;gap:8px;padding:8px 12px}
+.search{flex:1;display:flex;align-items:center;gap:6px;background:var(--s);border-radius:20px;padding:0 6px 0 14px;height:40px}
+.search input{flex:1;min-width:0;background:none;border:0;outline:none;color:var(--t);font-size:15px}
+.chips{display:flex;gap:18px;padding:4px 14px 0;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid #222}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;padding:10px 0 12px;color:var(--m);font-weight:600;border-bottom:3px solid transparent}
+.chip.on{color:var(--t);border-color:var(--a)}
+/* Danh sách */
+main{flex:1;overflow-y:auto;scrollbar-width:none;padding-bottom:12px}
+main::-webkit-scrollbar{display:none}
+.row{display:flex;gap:12px;padding:10px 12px 14px;cursor:pointer}
+.thumb{position:relative;width:168px;flex:none;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:var(--s)}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.ph{display:grid;place-items:center;height:100%;font-size:26px;color:var(--a)}
+.meta{flex:1;min-width:0}
+.t{font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.s{color:var(--m);font-size:13px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sh{display:flex;justify-content:space-between;align-items:center;padding:14px 12px 4px;font-size:17px;font-weight:700}
+.btn{display:inline-block;background:var(--a);color:#03130c;padding:8px 14px;border-radius:18px;font-size:14px;font-weight:700;cursor:pointer}
+.empty{color:var(--m);text-align:center;padding:30px 12px}
+/* Tab dưới */
+nav{display:flex;background:#181818;border-top:1px solid #2a2a2a;padding-bottom:env(safe-area-inset-bottom)}
+.tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 0 10px;color:var(--m);font-size:11px;font-weight:600}
+.tab span{font-size:20px;line-height:1}
+.tab.on{color:var(--a)}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="player" class="hidden">
+    <div class="pbox">
+      <iframe id="yt" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+      <video id="lv" controls playsinline class="hidden"></video>
+    </div>
+    <div class="pinfo">
+      <div id="ptitle" class="ptitle"></div>
+      <div class="pbtns">
+        <button id="pPlay" aria-label="Phát hoặc tạm dừng">❚❚</button>
+        <button id="pLike" class="full-only" aria-label="Thích">♡</button>
+        <button id="pLater" class="full-only" aria-label="Xem sau">🕒</button>
+        <button id="pMini" aria-label="Thu nhỏ">⤡</button>
+        <button id="pClose" aria-label="Đóng">✕</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="top">
+    <div class="search">
+      <input id="q" type="search" placeholder="Tìm kiếm video" autocomplete="off" enterkeyhint="search">
+      <button id="go" class="ib" aria-label="Tìm">🔍</button>
+    </div>
+  </div>
+  <div id="chips" class="chips">
+    <button class="chip on" data-k="feat">Đặc tính</button>
+    <button class="chip" data-k="live">Trực tiếp</button>
+    <button class="chip" data-k="game">Trò chơi</button>
+  </div>
+
+  <main>
+    <section id="s-home"><div id="list"></div></section>
+    <section id="s-mine" class="hidden">
+      <div class="sh"><span>Lịch sử thiết bị</span><button id="clr" class="btn">Xóa</button></div>
+      <div id="hist"></div>
+      <div class="sh"><span>Đã thích video</span></div>
+      <div id="likes"></div>
+      <div class="sh"><span>Xem sau</span></div>
+      <div id="later"></div>
+    </section>
+    <section id="s-local" class="hidden">
+      <div class="sh"><span>Địa phương</span><label class="btn">+ Nhập video<input id="pick" type="file" accept="video/*,audio/*" multiple style="display:none"></label></div>
+      <div id="localList"></div>
+    </section>
+  </main>
+
+  <nav>
+    <button class="tab on" data-t="home"><span>⌂</span>Trang chủ</button>
+    <button class="tab" data-t="mine"><span>▣</span>Video của tôi</button>
+    <button class="tab" data-t="local"><span>▭</span>Địa phương</button>
+  </nav>
+</div>
+
+<script>
+const KEY = 'AIzaSyAL2ZkNXM-h3DyX-3RnO4KKSrm3d0A28Rs'; // YouTube Data API v3
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const yt = $('#yt'), lv = $('#lv'), pl = $('#player');
+let cur = null, playing = false, LOCAL = [];
+
+/* ---------- Lưu trữ trên máy ---------- */
+const L = k => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch (e) { return []; } };
+const SV = (k, a) => { try { localStorage.setItem(k, JSON.stringify(a)); } catch (e) {} };
+function addHist(v) {
+  SV('pn_hist', [{ id: v.id, title: v.title, ch: v.ch, thumb: v.thumb }, ...L('pn_hist').filter(x => x.id !== v.id)].slice(0, 50));
+}
+function toggleList(k) {
+  if (!cur || cur.url) return;
+  const a = L(k), on = a.some(x => x.id === cur.id);
+  SV(k, on ? a.filter(x => x.id !== cur.id) : [{ id: cur.id, title: cur.title, ch: cur.ch, thumb: cur.thumb }, ...a].slice(0, 100));
+  updBtns();
+}
+function updBtns() {
+  const ok = !!cur && !cur.url;
+  $('#pLike').textContent = ok && L('pn_like').some(x => x.id === cur.id) ? '♥' : '♡';
+  $('#pLater').textContent = ok && L('pn_later').some(x => x.id === cur.id) ? '✓' : '🕒';
+}
+$('#pLike').onclick = () => toggleList('pn_like');
+$('#pLater').onclick = () => toggleList('pn_later');
+
+/* ---------- YouTube API ---------- */
+const norm = x => {
+  const sn = x.snippet || {}, th = sn.thumbnails || {};
+  return {
+    id: typeof x.id === 'string' ? x.id : x.id?.videoId,
+    title: sn.title || '', ch: sn.channelTitle || '', pub: sn.publishedAt,
+    thumb: (th.medium || th.default || {}).url || ''
+  };
+};
+async function api(path, p) {
+  const qs = new URLSearchParams({ part: 'snippet', ...p, key: KEY });
+  const j = await (await fetch('https://www.googleapis.com/youtube/v3/' + path + '?' + qs)).json();
+  if (j.error) throw new Error(j.error.message);
+  return (j.items || []).map(norm).filter(v => v.id);
+}
+const FEEDS = {
+  feat: () => api('videos', { chart: 'mostPopular', regionCode: 'VN', maxResults: 20 }),
+  game: () => api('videos', { chart: 'mostPopular', regionCode: 'VN', videoCategoryId: '20', maxResults: 20 }),
+  live: () => api('search', { type: 'video', eventType: 'live', regionCode: 'VN', maxResults: 20 })
+};
+
+/* ---------- Hiển thị danh sách ---------- */
+function ago(s) {
+  const d = (Date.now() - new Date(s)) / 1000;
+  const u = [[31536000,'năm'],[2592000,'tháng'],[604800,'tuần'],[86400,'ngày'],[3600,'giờ'],[60,'phút']];
+  for (const [v, n] of u) if (d >= v) return Math.floor(d / v) + ' ' + n + ' trước';
+  return 'vừa xong';
+}
+const row = v => `<div class="row"><div class="thumb">${v.thumb ? `<img src="${esc(v.thumb)}" loading="lazy" alt="">` : '<div class="ph">▶</div>'}</div><div class="meta"><div class="t">${esc(v.title)}</div><div class="s">${esc(v.ch)}${v.pub ? ' · ' + ago(v.pub) : ''}</div></div></div>`;
+function draw(el, items, msg = 'Không có kết quả') {
+  el.innerHTML = items.length ? items.map(row).join('') : `<p class="empty">${msg}</p>`;
+  el.querySelectorAll('.row').forEach((r, i) => r.onclick = () => play(items[i]));
+}
+async function load(fn) {
+  $('#list').innerHTML = '<p class="empty">Đang tải…</p>';
+  try { draw($('#list'), await fn()); }
+  catch (e) { $('#list').innerHTML = `<p class="empty">Lỗi: ${esc(e.message)}</p>`; }
+}
+
+/* ---------- Tìm kiếm & chip ---------- */
+function doSearch() {
+  const q = $('#q').value.trim();
+  if (!q) return;
+  $('#q').blur();
+  document.querySelectorAll('.chip').forEach(c => c.classList.remove('on'));
+  tab('home');
+  load(() => api('search', { type: 'video', maxResults: 20, q, regionCode: 'VN', relevanceLanguage: 'vi' }));
+}
+$('#go').onclick = doSearch;
+$('#q').onkeydown = e => { if (e.key === 'Enter') doSearch(); };
+document.querySelectorAll('.chip').forEach(c => c.onclick = () => {
+  document.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c));
+  tab('home');
+  load(FEEDS[c.dataset.k]);
+});
+
+/* ---------- Tab dưới ---------- */
+function tab(t) {
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  ['home', 'mine', 'local'].forEach(n => $('#s-' + n).classList.toggle('hidden', n !== t));
+  $('#chips').classList.toggle('hidden', t !== 'home');
+  if (t === 'mine') {
+    draw($('#hist'), L('pn_hist'), 'Chưa có lịch sử');
+    draw($('#likes'), L('pn_like'), 'Chưa thích video nào');
+    draw($('#later'), L('pn_later'), 'Chưa có video xem sau');
+  }
+  if (t === 'local') draw($('#localList'), LOCAL, 'Chưa nhập video nào');
+}
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => tab(b.dataset.t));
+$('#clr').onclick = () => {
+  try { localStorage.removeItem('pn_hist'); } catch (e) {}
+  draw($('#hist'), [], 'Chưa có lịch sử');
+};
+$('#pick').onchange = e => {
+  for (const f of e.target.files) LOCAL.push({ url: URL.createObjectURL(f), title: f.name, ch: 'Từ thiết bị' });
+  e.target.value = '';
+  draw($('#localList'), LOCAL, 'Chưa nhập video nào');
+};
+
+/* ---------- Trình phát ---------- */
+function play(v) {
+  cur = v;
+  pl.classList.remove('hidden');
+  $('#ptitle').textContent = v.title;
+  if (v.url) {
+    yt.src = 'about:blank'; yt.classList.add('hidden');
+    lv.classList.remove('hidden'); lv.src = v.url; lv.play().catch(() => {});
+  } else {
+    lv.pause(); lv.removeAttribute('src'); lv.load(); lv.classList.add('hidden');
+    yt.classList.remove('hidden');
+    yt.src = `https://www.youtube.com/embed/${v.id}?autoplay=1&playsinline=1&rel=0&enablejsapi=1`;
+    playing = true; setPI(); addHist(v);
+  }
+  updBtns();
+}
+function toggle() {
+  if (!cur) return;
+  if (cur.url) { lv.paused ? lv.play() : lv.pause(); }
+  else {
+    yt.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: playing ? 'pauseVideo' : 'playVideo', args: [] }), '*');
+    playing = !playing; setPI();
+  }
+}
+function setPI() { $('#pPlay').textContent = playing ? '❚❚' : '▶'; }
+function closeP() {
+  cur = null; playing = false;
+  yt.src = 'about:blank';
+  lv.pause(); lv.removeAttribute('src'); lv.load();
+  pl.className = 'hidden';
+  $('#pMini').textContent = '⤡';
+}
+lv.onplay = lv.onpause = () => { if (cur?.url) { playing = !lv.paused; setPI(); } };
+$('#pPlay').onclick = toggle;
+$('#pClose').onclick = closeP;
+$('#pMini').onclick = () => {
+  pl.classList.toggle('mini');
+  $('#pMini').textContent = pl.classList.contains('mini') ? '⤢' : '⤡';
+};
+
+/* ---------- Khởi động ---------- */
+load(FEEDS.feat);
+</script>
+</body>
+</html>
