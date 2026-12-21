@@ -1,0 +1,52 @@
+name: Build Native Android APK
+run-name: Native APK ${{ inputs.build_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: Unique native build id
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BUILD_ID: ${{ inputs.build_id }}
+    steps:
+      - name: Checkout build workspace
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.7'
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SM" ]; then SM="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | sort | tail -n1)"; fi
+          test -x "$SM"
+          yes | "$SM" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+          "$SM" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+      - name: Build uploaded Android project
+        run: python3 .apkforge/build-native.py "$BUILD_ID"
+      - name: Publish APK release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: native-build-${{ inputs.build_id }}
+          name: Native Android APK ${{ inputs.build_id }}
+          files: out/*.apk
+          fail_on_unmatched_files: true
