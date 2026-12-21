@@ -41,3 +41,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "build-$BID" out/*.apk --title "APK $BID" --notes "Built by APK Forge"
+      - name: Lưu khóa ký vào kho để bản sau cài đè được
+        if: success()
+        run: |
+          git config user.name "apkforge-bot"
+          git config user.email "apkforge-bot@users.noreply.github.com"
+          if [ -d .apkforge/keys ]; then git add .apkforge/keys; fi
+          if ! git diff --cached --quiet; then
+            git commit -m "khoa ky $BID"
+            git pull --rebase -q origin "$GITHUB_REF_NAME"
+            git push -q origin "HEAD:$GITHUB_REF_NAME"
+          fi
