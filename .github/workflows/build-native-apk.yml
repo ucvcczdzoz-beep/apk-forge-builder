@@ -41,6 +41,10 @@ jobs:
           "$SM" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+      - name: Install image tooling
+        run: python3 -m pip install --quiet Pillow
+      - name: Install image tooling
+        run: python3 -m pip install --quiet Pillow
       - name: Build uploaded Android project
         run: python3 .apkforge/build-native.py "$BUILD_ID"
       - name: Publish APK release
