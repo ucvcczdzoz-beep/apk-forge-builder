@@ -112,6 +112,18 @@ sh('npm install --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacit
 sh('npx cap add android', cwd=W)
 A = W / 'android'
 
+# ---------- 4a. Khóa ký cố định theo gói (để bản sau cài đè được lên bản trước) ----------
+KS_PASS = 'apkforge'
+KS_NAME = re.sub(r'[^A-Za-z0-9._-]', '_', cfg['package']) + '.jks'
+KS = (Path('.apkforge') / 'keys' / KS_NAME).resolve()
+if not KS.exists():
+    KS.parent.mkdir(parents=True, exist_ok=True)
+    sh('keytool -genkeypair -keystore "%s" -storepass %s -keypass %s -alias apkforge -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=APK Forge"' % (KS, KS_PASS, KS_PASS))
+    print('Tạo khóa ký mới:', KS_NAME, flush=True)
+else:
+    print('Dùng lại khóa ký cũ:', KS_NAME, flush=True)
+SIGN_BLOCK = "signingConfigs {\n        debug {\n            storeFile file('%s')\n            storePassword '%s'\n            keyAlias 'apkforge'\n            keyPassword '%s'\n        }\n    }" % (KS, KS_PASS, KS_PASS)
+
 # ---------- 4. Gradle ----------
 vg = A / 'variables.gradle'
 vg.write_text(re.sub(r'minSdkVersion\s*=\s*\d+', 'minSdkVersion = %d' % min_sdk, vg.read_text()))
@@ -119,6 +131,7 @@ bg = A / 'app' / 'build.gradle'
 t = bg.read_text()
 t = re.sub(r'versionCode\s+\d+', 'versionCode %d' % int(cfg.get('versionCode', 1)), t)
 t = re.sub(r'versionName\s+"[^"]*"', 'versionName "%s"' % cfg.get('version', '1.0.0'), t)
+t = re.sub(r'\bandroid\s*\{', lambda m: m.group(0) + '\n    ' + SIGN_BLOCK, t, count=1)
 bg.write_text(t)
 
 # ---------- 5. Manifest ----------
@@ -210,6 +223,7 @@ import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
+import androidx.activity.OnBackPressedCallback;
 
 public class MainActivity extends BridgeActivity {
     static final String CH = "apk_main";
@@ -230,6 +244,20 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         getBridge().getWebView().addJavascriptInterface(new NativeBridge(), "ApkNative");
+        // Nút Quay lại: trang tự đóng màn hình con nếu có (window.__apkBack() trả về true),
+        // còn không thì lùi trong lịch sử WebView, và chỉ thoát app khi đã hết lịch sử
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                final WebView wv = getBridge().getWebView();
+                wv.evaluateJavascript("(function(){try{return window.__apkBack&&window.__apkBack()===true?1:0}catch(e){return 0}})()", value -> {
+                    if ("1".equals(value)) return;
+                    if (wv.canGoBack()) { wv.goBack(); return; }
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                });
+            }
+        });
         if (Build.VERSION.SDK_INT >= 26) {
             android.webkit.WebView wv = getBridge().getWebView();
             wv.setWebViewClient(new ApkWebClient(wv.getWebViewClient()));
