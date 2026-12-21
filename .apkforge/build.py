@@ -18,64 +18,7 @@ def sh(cmd, cwd=None):
 # ---------- 1. Nguon web ----------
 mode = cfg['mode']
 name_h = html.escape(cfg['appName'])
-if mode == 'native':
-    # Build an uploaded Android Gradle project directly (no HTML/Capacitor wrapper).
-    archive = B / 'native-project.zip'
-    if not archive.is_file():
-        raise SystemExit('Thieu native-project.zip')
-    native_dir = W / 'native-source'
-    native_dir.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(archive) as z:
-        infos = z.infolist()
-        total_unpacked = sum(i.file_size for i in infos)
-        if total_unpacked > 300 * 1024 * 1024:
-            raise SystemExit('Project ZIP sau giai nen vuot qua 300 MB')
-        base = native_dir.resolve()
-        for info in infos:
-            rel = Path(info.filename)
-            if rel.is_absolute() or '..' in rel.parts or rel.drive:
-                raise SystemExit('ZIP chua duong dan khong an toan: ' + info.filename)
-            # Reject symbolic links in imported archives.
-            kind = (info.external_attr >> 16) & 0o170000
-            if kind == 0o120000:
-                raise SystemExit('Khong chap nhan symbolic link trong project ZIP')
-            dest = (native_dir / rel).resolve()
-            if dest != base and base not in dest.parents:
-                raise SystemExit('ZIP chua duong dan vuot thu muc')
-            if info.is_dir():
-                dest.mkdir(parents=True, exist_ok=True)
-            else:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with z.open(info) as src, dest.open('wb') as dst:
-                    shutil.copyfileobj(src, dst)
-    candidates = []
-    for settings_file in list(native_dir.rglob('settings.gradle')) + list(native_dir.rglob('settings.gradle.kts')):
-        project_root = settings_file.parent
-        app_module = project_root / 'app'
-        if (app_module / 'build.gradle').is_file() or (app_module / 'build.gradle.kts').is_file():
-            candidates.append(project_root)
-    if not candidates:
-        raise SystemExit('Khong tim thay project Gradle hop le: can settings.gradle va app/build.gradle')
-    project_root = sorted(candidates, key=lambda p: len(p.parts))[0]
-    print('Android project:', project_root, flush=True)
-    wrapper = project_root / 'gradlew'
-    if wrapper.is_file():
-        wrapper.chmod(wrapper.stat().st_mode | 0o111)
-        sh('./gradlew --no-daemon --stacktrace --console=plain assembleDebug', cwd=project_root)
-    else:
-        sh('gradle --no-daemon --stacktrace --console=plain assembleDebug', cwd=project_root)
-    apk_dir = project_root / 'app' / 'build' / 'outputs' / 'apk'
-    apks = sorted(apk_dir.rglob('*.apk')) if apk_dir.exists() else []
-    if not apks:
-        raise SystemExit('Gradle build ket thuc nhung khong tim thay APK trong app/build/outputs/apk')
-    out = Path('out')
-    out.mkdir(exist_ok=True)
-    safe_name = re.sub(r'[^A-Za-z0-9._-]+', '-', cfg.get('appName', 'android-project')).strip('-') or 'android-project'
-    chosen = next((a for a in apks if 'debug' in a.name.lower()), apks[0])
-    shutil.copy2(chosen, out / (safe_name + '-debug.apk'))
-    print('APK created:', out / (safe_name + '-debug.apk'), flush=True)
-    raise SystemExit(0)
-elif mode == 'html':
+if mode == 'html':
     shutil.copy(B / 'index.html', www / 'index.html')
 elif mode == 'zip':
     root = www.resolve()
