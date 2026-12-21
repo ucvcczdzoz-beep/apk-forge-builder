@@ -270,6 +270,19 @@
     };
   }
 
+  // Bảng nhớ tạm: trong APK, navigator.clipboard của WebView không đáng tin, nên đọc/ghi qua Java (ApkNative)
+  function nativeClipboard() {
+    if (!window.ApkNative || !ApkNative.readClipboard) return;
+    var clip = {
+      readText: function () {
+        return new Promise(function (res, rej) { try { res(String(ApkNative.readClipboard() || '')); } catch (e) { rej(e); } });
+      },
+      writeText: function (t) {
+        return new Promise(function (res, rej) { try { ApkNative.writeClipboard(String(t)); res(); } catch (e) { rej(e); } });
+      }
+    };
+    try { Object.defineProperty(navigator, 'clipboard', { value: clip, configurable: true }); } catch (e) { try { navigator.clipboard = clip; } catch (e2) {} }
+  }
   function natives() {
     window.apkNotify = function (t, b) { try { if (window.ApkNative) ApkNative.showNotification(String(t), String(b)); } catch (e) {} };
     var syncMedia = function () {
@@ -281,6 +294,7 @@
     ['play', 'playing', 'pause', 'ended', 'emptied'].forEach(function (ev) { document.addEventListener(ev, syncMedia, true); });
     nativeWeb();
     nativeMedia();
+    nativeClipboard();
   }
   natives();
   splash().then(pinGate).then(function () {
