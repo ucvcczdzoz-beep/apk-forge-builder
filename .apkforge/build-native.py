@@ -46,6 +46,64 @@ with zipfile.ZipFile(archive) as zf:
     zf.extractall(work)
 
 project = work / project_prefix
+
+# Apply app name and version selected in HALEO STUDIO.
+def xml_escape(value):
+    return (str(value).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+            .replace('"', '&quot;').replace("'", '&apos;'))
+
+app_name = str(meta.get('appName') or '').strip()
+version_name = str(meta.get('version') or '').strip()
+manifest = project / 'app' / 'src' / 'main' / 'AndroidManifest.xml'
+if manifest.is_file() and app_name:
+    source = manifest.read_text('utf-8')
+    if re.search(r'android:label\s*=\s*"[^"]*"', source):
+        source = re.sub(r'android:label\s*=\s*"[^"]*"', 'android:label="' + xml_escape(app_name) + '"', source, count=1)
+    else:
+        source = re.sub(r'<application\b', '<application android:label="' + xml_escape(app_name) + '"', source, count=1)
+    manifest.write_text(source, 'utf-8')
+
+for gradle_file in (project / 'app' / 'build.gradle', project / 'app' / 'build.gradle.kts'):
+    if not gradle_file.is_file():
+        continue
+    gradle = gradle_file.read_text('utf-8')
+    if version_name:
+        pat = r'(versionName\s*(?:=\s*)?)["\'][^"\']+["\']'
+        if re.search(pat, gradle):
+            gradle = re.sub(pat, lambda m: m.group(1) + '"' + version_name + '"', gradle, count=1)
+    gradle_file.write_text(gradle, 'utf-8')
+
+# Generate launcher/adaptive icons from the selected avatar.
+if meta.get('iconBase64'):
+    import base64
+    from io import BytesIO
+    from PIL import Image, ImageOps
+    original = Image.open(BytesIO(base64.b64decode(meta['iconBase64']))).convert('RGBA')
+    sizes = {'mdpi': 48, 'hdpi': 72, 'xhdpi': 96, 'xxhdpi': 144, 'xxxhdpi': 192}
+    res = project / 'app' / 'src' / 'main' / 'res'
+    for density, size in sizes.items():
+        folder = res / ('mipmap-' + density)
+        folder.mkdir(parents=True, exist_ok=True)
+        ImageOps.fit(original, (size, size), method=Image.Resampling.LANCZOS).save(folder / 'haleo_launcher.png', 'PNG')
+        canvas = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+        fg = ImageOps.contain(original, (int(size * .66), int(size * .66)), method=Image.Resampling.LANCZOS)
+        canvas.alpha_composite(fg, ((size - fg.width)//2, (size - fg.height)//2))
+        canvas.save(folder / 'haleo_launcher_foreground.png', 'PNG')
+    anydpi = res / 'mipmap-anydpi-v26'
+    anydpi.mkdir(parents=True, exist_ok=True)
+    (anydpi / 'haleo_launcher.xml').write_text('<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/haleo_launcher_bg"/><foreground android:drawable="@mipmap/haleo_launcher_foreground"/></adaptive-icon>', 'utf-8')
+    values = res / 'values'
+    values.mkdir(parents=True, exist_ok=True)
+    (values / 'haleo_launcher_colors.xml').write_text('<resources><color name="haleo_launcher_bg">#24163F</color></resources>', 'utf-8')
+    manifest_source = manifest.read_text('utf-8')
+    if re.search(r'android:icon\s*=\s*"[^"]*"', manifest_source):
+        manifest_source = re.sub(r'android:icon\s*=\s*"[^"]*"', 'android:icon="@mipmap/haleo_launcher"', manifest_source, count=1)
+    else:
+        manifest_source = re.sub(r'<application\b', '<application android:icon="@mipmap/haleo_launcher"', manifest_source, count=1)
+    if re.search(r'android:roundIcon\s*=\s*"[^"]*"', manifest_source):
+        manifest_source = re.sub(r'android:roundIcon\s*=\s*"[^"]*"', 'android:roundIcon="@mipmap/haleo_launcher"', manifest_source, count=1)
+    manifest.write_text(manifest_source, 'utf-8')
+
 if not (project / 'settings.gradle').exists() and not (project / 'settings.gradle.kts').exists():
     raise SystemExit('Gradle settings file missing after extraction')
 if not (project / 'app' / 'build.gradle').exists() and not (project / 'app' / 'build.gradle.kts').exists():
