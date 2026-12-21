@@ -1,0 +1,41 @@
+{
+  "mode": "html",
+  "url": "",
+  "appName": "TI TIÊN GIỚI 3D",
+  "package": "com.app.haleostudio",
+  "version": "1.0.3",
+  "versionCode": 10003,
+  "minSdk": 24,
+  "orientation": "auto",
+  "links": "app",
+  "topbar": false,
+  "toolbarTitle": "",
+  "splash": {
+    "on": true,
+    "pos": "center",
+    "textColor": "#FFFFFF",
+    "type": "video",
+    "light": "#1b1d2a",
+    "dark": "#0f1017",
+    "skippable": false,
+    "fade": true,
+    "loader": "none"
+  },
+  "security": {
+    "pin": false,
+    "anticopy": true,
+    "crash": false
+  },
+  "permissions": [
+    "notif",
+    "biometric",
+    "bgKeep",
+    "runJs",
+    "battery",
+    "bgLoc"
+  ],
+  "background": {
+    "serviceType": "media"
+  },
+  "iconBorder": "rainbow"
+}
