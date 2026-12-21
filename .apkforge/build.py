@@ -139,7 +139,7 @@ P = {
  'camera': ['CAMERA'], 'mic': ['RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS'],
  'gps': ['ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION'], 'location': ['ACCESS_COARSE_LOCATION'],
  'notif': ['POST_NOTIFICATIONS'], 'reminder': ['POST_NOTIFICATIONS', 'RECEIVE_BOOT_COMPLETED', 'VIBRATE'],
- 'alarm': ['SCHEDULE_EXACT_ALARM', 'USE_EXACT_ALARM'], 'storage': ['READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO'],
+ 'alarm': ['SCHEDULE_EXACT_ALARM', 'USE_EXACT_ALARM'], 'storage': ['READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_MEDIA_VISUAL_USER_SELECTED'],
  'vibrate': ['VIBRATE'], 'biometric': ['USE_BIOMETRIC'], 'calendar': ['READ_CALENDAR', 'WRITE_CALENDAR'],
  'phone': ['CALL_PHONE', 'READ_PHONE_STATE'], 'contacts': ['READ_CONTACTS'], 'contactsW': ['WRITE_CONTACTS'],
  'sms': ['READ_SMS', 'SEND_SMS', 'RECEIVE_SMS'], 'calllog': ['READ_CALL_LOG'],
@@ -197,7 +197,7 @@ if spl0.get('on'):
         _splash_png(*((1920, 1080) if land else (1080, 1920))).save(p)
 
 # ---------- 6c. Quyền, thông báo, chạy nền (MainActivity + dịch vụ chạy nền) ----------
-RT = {'CAMERA', 'RECORD_AUDIO', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS', 'READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_CALENDAR', 'WRITE_CALENDAR', 'CALL_PHONE', 'READ_PHONE_STATE', 'READ_CONTACTS', 'WRITE_CONTACTS', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CALL_LOG'}
+RT = {'CAMERA', 'RECORD_AUDIO', 'ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION', 'POST_NOTIFICATIONS', 'READ_EXTERNAL_STORAGE', 'READ_MEDIA_IMAGES', 'READ_MEDIA_VIDEO', 'READ_MEDIA_AUDIO', 'READ_MEDIA_VISUAL_USER_SELECTED', 'READ_CALENDAR', 'WRITE_CALENDAR', 'CALL_PHONE', 'READ_PHONE_STATE', 'READ_CONTACTS', 'WRITE_CONTACTS', 'READ_SMS', 'SEND_SMS', 'RECEIVE_SMS', 'READ_CALL_LOG'}
 DECL = {p for k in cfg.get('permissions', []) for p in P.get(k, [])}
 rt = sorted(DECL & RT)
 NOTIF = 'POST_NOTIFICATIONS' in DECL
@@ -241,6 +241,9 @@ public class MainActivity extends BridgeActivity {
     android.media.session.MediaSession mSession;
     android.content.BroadcastReceiver mRecv;
     boolean mShown = false;
+    // WebView file input -> Android system photo/video picker.
+    private static final int FILE_CHOOSER_REQUEST = 4101;
+    private android.webkit.ValueCallback<android.net.Uri[]> mFilePathCallback;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -260,10 +263,31 @@ public class MainActivity extends BridgeActivity {
                 });
             }
         });
+        android.webkit.WebView wv = getBridge().getWebView();
         if (Build.VERSION.SDK_INT >= 26) {
-            android.webkit.WebView wv = getBridge().getWebView();
             wv.setWebViewClient(new ApkWebClient(wv.getWebViewClient()));
         }
+        // Hỗ trợ <input type="file"> trong HTML. Android sẽ hiển thị bộ chọn
+        // ảnh/video/tệp của hệ thống; ứng dụng chỉ nhận URI mà người dùng chọn.
+        wv.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(android.webkit.WebView view,
+                    android.webkit.ValueCallback<android.net.Uri[]> callback,
+                    android.webkit.WebChromeClient.FileChooserParams params) {
+                if (mFilePathCallback != null) mFilePathCallback.onReceiveValue(null);
+                mFilePathCallback = callback;
+                try {
+                    android.content.Intent intent = params.createIntent();
+                    startActivityForResult(intent, FILE_CHOOSER_REQUEST);
+                    return true;
+                } catch (Exception ex) {
+                    mFilePathCallback = null;
+                    callback.onReceiveValue(null);
+                    toastOnUi("Không mở được thư viện: " + ex.getMessage());
+                    return false;
+                }
+            }
+        });
         // Xin quyền thông báo ngay khi mở app (Android 13+)
         if (NOTIF && Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
@@ -274,6 +298,7 @@ public class MainActivity extends BridgeActivity {
     static boolean applies(String p) {
         int sdk = Build.VERSION.SDK_INT;
         if (p.endsWith("POST_NOTIFICATIONS")) return sdk >= 33;
+        if (p.equals("android.permission.READ_MEDIA_VISUAL_USER_SELECTED")) return sdk >= 34;
         if (p.contains("READ_MEDIA_")) return sdk >= 33;
         if (p.endsWith("READ_EXTERNAL_STORAGE")) return sdk < 33;
         return true;
@@ -311,6 +336,26 @@ public class MainActivity extends BridgeActivity {
 
     void askAll() {
         if (!askRuntime()) askSpecial();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            if (mFilePathCallback == null) return;
+            android.net.Uri[] results = null;
+            if (resultCode == RESULT_OK && data != null) {
+                android.content.ClipData clip = data.getClipData();
+                if (clip != null && clip.getItemCount() > 0) {
+                    results = new android.net.Uri[clip.getItemCount()];
+                    for (int i = 0; i < clip.getItemCount(); i++) results[i] = clip.getItemAt(i).getUri();
+                } else if (data.getData() != null) {
+                    results = new android.net.Uri[]{data.getData()};
+                }
+            }
+            mFilePathCallback.onReceiveValue(results);
+            mFilePathCallback = null;
+        }
     }
 
     @Override
