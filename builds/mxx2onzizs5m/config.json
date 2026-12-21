@@ -1,0 +1,41 @@
+{
+  "mode": "native",
+  "url": "",
+  "appName": "HALEO Rs",
+  "package": "com.app.haleors",
+  "version": "1.0.0",
+  "versionCode": 10000,
+  "minSdk": 24,
+  "nativeProjectName": "AXIOM_EXECUTOR_X_Android_Project_FIXED.zip",
+  "orientation": "auto",
+  "links": "app",
+  "topbar": true,
+  "toolbarTitle": "",
+  "splash": {
+    "on": true,
+    "pos": "center",
+    "textColor": "#FFFFFF",
+    "type": "color",
+    "light": "#1b1d2a",
+    "dark": "#0f1017",
+    "skippable": false,
+    "fade": true,
+    "loader": "spinner-text"
+  },
+  "security": {
+    "pin": false,
+    "anticopy": true,
+    "crash": false
+  },
+  "permissions": [
+    "notif",
+    "biometric",
+    "bgKeep",
+    "runJs",
+    "battery"
+  ],
+  "background": {
+    "serviceType": "special"
+  },
+  "iconBorder": "none"
+}
