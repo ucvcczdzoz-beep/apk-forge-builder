@@ -212,6 +212,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.ComponentName;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -608,6 +610,20 @@ public class MainActivity extends BridgeActivity {
             }
             nb.setSmallIcon(MainActivity.this.getApplicationInfo().icon).setContentTitle(title).setContentText(text).setAutoCancel(true);
             nm.notify((int) (System.currentTimeMillis() % 100000), nb.build());
+        }
+
+        @JavascriptInterface
+        public String readClipboard() {
+            ClipboardManager cm = (ClipboardManager) MainActivity.this.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip().getItemCount() == 0) return "";
+            CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(MainActivity.this);
+            return t == null ? "" : t.toString();
+        }
+
+        @JavascriptInterface
+        public void writeClipboard(String text) {
+            ClipboardManager cm = (ClipboardManager) MainActivity.this.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("", text));
         }
 
         @JavascriptInterface
