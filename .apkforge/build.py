@@ -957,6 +957,11 @@ public class MainActivity extends BridgeActivity {
             if (p != null) p.onPageFinished(v, url); else super.onPageFinished(v, url);
             injectRuntime(v, url);
         }
+        // Tiêm sớm hơn onPageFinished để chặn quảng cáo ngay khi trang bắt đầu hiện; mỗi trang chỉ tiêm một lần (__apkRt).
+        @Override public void onPageCommitVisible(android.webkit.WebView v, String url) {
+            if (p != null) p.onPageCommitVisible(v, url); else super.onPageCommitVisible(v, url);
+            injectRuntime(v, url);
+        }
         @Override public void onReceivedError(android.webkit.WebView v, android.webkit.WebResourceRequest r, android.webkit.WebResourceError e) {
             if (p != null) p.onReceivedError(v, r, e); else super.onReceivedError(v, r, e);
         }
@@ -1036,33 +1041,6 @@ public class MainActivity extends BridgeActivity {
         long holdDownTime = 0;
         float downX = 0, downY = 0;
         final android.os.Handler holdHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-        android.widget.TextView videoHud;
-        final Runnable hideHud = new Runnable() { @Override public void run() { if (videoHud != null) videoHud.animate().alpha(0f).setDuration(180).withEndAction(() -> videoHud.setVisibility(android.view.View.GONE)).start(); } };
-        void showHud(String message, boolean sticky) {
-            if (videoHud == null) {
-                videoHud = new android.widget.TextView(host);
-                videoHud.setTextColor(android.graphics.Color.rgb(190,255,207));
-                videoHud.setTextSize(15);
-                videoHud.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-                videoHud.setGravity(android.view.Gravity.CENTER);
-                videoHud.setPadding(dp(18), dp(11), dp(18), dp(11));
-                android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-                bg.setColor(android.graphics.Color.argb(225, 0, 18, 7));
-                bg.setCornerRadius(dp(14));
-                bg.setStroke(dp(1), android.graphics.Color.rgb(45,220,100));
-                videoHud.setBackground(bg);
-                videoHud.setElevation(dp(16));
-                videoHud.setClickable(false); videoHud.setFocusable(false);
-                addView(videoHud, new android.widget.FrameLayout.LayoutParams(
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                    android.view.Gravity.CENTER));
-            }
-            holdHandler.removeCallbacks(hideHud);
-            videoHud.setText(message);
-            videoHud.setVisibility(android.view.View.VISIBLE);
-            videoHud.setAlpha(1f);
-            if (!sticky) holdHandler.postDelayed(hideHud, 1000);
-        }
         final Runnable startFastForward = new Runnable() {
             @Override public void run() {
                 if (!holdActive || holdTriggered) return;
@@ -1072,7 +1050,6 @@ public class MainActivity extends BridgeActivity {
                 // Cancel JW Player's original press before its long-press menu can appear.
                 dispatchCancelToPlayer();
                 host.setFullscreenVideoRate(2.0f);
-                showHud("▶  2.0×  FAST FORWARD", true);
             }
         };
 
@@ -1093,7 +1070,7 @@ public class MainActivity extends BridgeActivity {
 
         void stopFastForward() {
             holdHandler.removeCallbacks(startFastForward);
-            if (holdTriggered) { host.setFullscreenVideoRate(1.0f); showHud("1.0×  NORMAL", false); }
+            if (holdTriggered) host.setFullscreenVideoRate(1.0f);
             holdActive = false;
             holdTriggered = false;
         }
@@ -1158,24 +1135,56 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    void showFullscreenVideoHud(String message, boolean sticky) {
-        if (mCustomView instanceof VideoFullscreenFrame) ((VideoFullscreenFrame) mCustomView).showHud(message, sticky);
+    // Chạm đúp hai bên video để tua 10 giây khi xem thường. Bắt ở lớp Activity nên hoạt động cả khi player nằm trong iframe.
+    long mSeekTapAt = 0;
+    float mSeekTapX = 0, mSeekTapY = 0;
+    boolean mSeekConsume = false;
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        int action = ev.getActionMasked();
+        if (mSeekConsume) {
+            if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) mSeekConsume = false;
+            return true;
+        }
+        android.webkit.WebView wv = getBridge() == null ? null : getBridge().getWebView();
+        if (wv == null || mCustomView != null || !mPipAvailable) return super.dispatchTouchEvent(ev);
+        if (action == android.view.MotionEvent.ACTION_DOWN) {
+            int[] loc = new int[2];
+            wv.getLocationOnScreen(loc);
+            float x = ev.getRawX() - loc[0], y = ev.getRawY() - loc[1];
+            int w = wv.getWidth(), h = wv.getHeight();
+            boolean band = w > 0 && h > 0 && x >= 0 && x <= w && y > h * 0.14f && y < h * 0.78f;
+            long now = System.currentTimeMillis();
+            if (band && mSeekTapAt > 0 && now - mSeekTapAt <= 330
+                    && (x - mSeekTapX) * (x - mSeekTapX) + (y - mSeekTapY) * (y - mSeekTapY) <= dp(72) * dp(72)) {
+                mSeekTapAt = 0;
+                if (x < w * 0.45f || x > w * 0.55f) {
+                    mSeekConsume = true;
+                    seekFullscreenVideo(x < w * 0.45f ? -10 : 10);
+                    return true;
+                }
+            } else if (band) {
+                mSeekTapAt = now; mSeekTapX = x; mSeekTapY = y;
+            } else {
+                mSeekTapAt = 0;
+            }
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     void seekFullscreenVideo(final int seconds) {
         try {
             getBridge().getWebView().evaluateJavascript(
-                "(function(){try{return window.__apkSeekActiveVideo ? window.__apkSeekActiveVideo(" + seconds + ") : false}catch(e){return false}})()",
-                value -> showFullscreenVideoHud(Boolean.parseBoolean(value) ? (seconds > 0 ? "+10s  SEEK FORWARD" : "−10s  SEEK BACK") : "SEEK NOT SUPPORTED BY PLAYER", false));
-        } catch (Exception e) { showFullscreenVideoHud("SEEK ERROR", false); }
+                "(function(){try{return window.__apkSeekActiveVideo ? window.__apkSeekActiveVideo(" + seconds + ") : false}catch(e){return false}})()", null);
+        } catch (Exception e) {}
     }
 
     void setFullscreenVideoRate(final float rate) {
         try {
             getBridge().getWebView().evaluateJavascript(
-                "(function(){try{return window.__apkSetActiveVideoRate ? window.__apkSetActiveVideoRate(" + rate + ") : false}catch(e){return false}})()",
-                value -> { if (rate > 1f && !Boolean.parseBoolean(value)) showFullscreenVideoHud("2.0× NOT SUPPORTED", false); });
-        } catch (Exception e) { if (rate > 1f) showFullscreenVideoHud("2.0× NOT SUPPORTED", false); }
+                "(function(){try{return window.__apkSetActiveVideoRate ? window.__apkSetActiveVideoRate(" + rate + ") : false}catch(e){return false}})()", null);
+        } catch (Exception e) {}
     }
 
     void showCustomView(android.view.View view, android.webkit.WebChromeClient.CustomViewCallback cb) {
