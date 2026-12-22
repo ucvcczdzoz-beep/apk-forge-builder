@@ -460,7 +460,7 @@
       if (e.stopImmediatePropagation) e.stopImmediatePropagation();
     };
     document.addEventListener('pointerdown', function (e) {
-      if (e.target && e.target.closest && e.target.closest('button,a,input,select,textarea,[role="button"],[role="slider"],.vjs-control,.jw-controlbar,.plyr__controls')) { last = null; return; }
+      if (e.target && e.target.closest && e.target.closest('[data-apk-ps],button,a,input,select,textarea,[role="button"],[role="slider"],.vjs-control,.jw-controlbar,.plyr__controls')) { last = null; return; }
       var v = videoAt(e.clientX, e.clientY);
       if (!v) { last = null; return; }
       var r = v.getBoundingClientRect();
