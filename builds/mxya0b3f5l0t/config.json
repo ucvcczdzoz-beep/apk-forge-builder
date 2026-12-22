@@ -1,0 +1,37 @@
+{
+  "mode": "html",
+  "url": "",
+  "appName": "HALEO STUDIO",
+  "package": "com.app.haleostudio",
+  "version": "1.0.2",
+  "versionCode": 10002,
+  "minSdk": 24,
+  "orientation": "auto",
+  "links": "browser",
+  "topbar": false,
+  "toolbarTitle": "",
+  "splash": {
+    "on": true,
+    "pos": "center",
+    "textColor": "#FFFFFF",
+    "type": "image",
+    "light": "#1b1d2a",
+    "dark": "#0f1017",
+    "skippable": false,
+    "fade": false,
+    "loader": "none"
+  },
+  "security": {
+    "pin": false,
+    "anticopy": true,
+    "crash": false
+  },
+  "permissions": [
+    "notif",
+    "biometric"
+  ],
+  "background": {
+    "serviceType": "special"
+  },
+  "iconBorder": "none"
+}
