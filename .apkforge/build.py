@@ -92,6 +92,7 @@ pub = {
 if ENC:
     pub['enc'] = ENC
 (www / '__apk' / 'runtime.js').write_text((Path('.apkforge') / 'runtime.js').read_text('utf-8'), 'utf-8')
+(www / '__apk' / 'player.js').write_text((Path('.apkforge') / 'player.js').read_text('utf-8'), 'utf-8')
 # ---------- Chặn quảng cáo: gộp 3 danh sách tên miền (quảng cáo, mã độc, cờ bạc) ----------
 ADB_SOURCES = [
     # General advertising / tracking domains (hosts format)
@@ -174,6 +175,7 @@ t = bg.read_text()
 t = re.sub(r'versionCode\s+\d+', 'versionCode %d' % int(cfg.get('versionCode', 1)), t)
 t = re.sub(r'versionName\s+"[^"]*"', 'versionName "%s"' % cfg.get('version', '1.0.0'), t)
 t = re.sub(r'\bandroid\s*\{', lambda m: m.group(0) + '\n    ' + SIGN_BLOCK, t, count=1)
+t += "\ndependencies {\n    implementation 'androidx.webkit:webkit:1.12.1'\n}\n"
 bg.write_text(t)
 
 # ---------- 5. Manifest ----------
@@ -308,6 +310,7 @@ public class MainActivity extends BridgeActivity {
         // Chặn quảng cáo: đọc trạng thái đã bật (nút chỉ hiện một lần), nạp danh sách tên miền ở nền
         mAdblock = getSharedPreferences(ADB_PREFS, Context.MODE_PRIVATE).getBoolean(ADB_KEY, true);
         loadAdHosts(); // Nạp bộ lọc đã đóng gói trước khi WebView bắt đầu tải trang.
+        installPlayerScript();
         new Thread(new Runnable() { public void run() { refreshAdHosts(); } }).start();
         // Nút Quay lại: trang tự đóng màn hình con nếu có (window.__apkBack() trả về true),
         // còn không thì lùi trong lịch sử WebView, và chỉ thoát app khi đã hết lịch sử
@@ -957,11 +960,13 @@ public class MainActivity extends BridgeActivity {
             return p != null ? p.shouldInterceptRequest(v, r) : super.shouldInterceptRequest(v, r);
         }
         @Override public void onPageStarted(android.webkit.WebView v, String url, android.graphics.Bitmap icon) {
+            mPanelOpen = false;
             if (p != null) p.onPageStarted(v, url, icon); else super.onPageStarted(v, url, icon);
         }
         @Override public void onPageFinished(android.webkit.WebView v, String url) {
             if (p != null) p.onPageFinished(v, url); else super.onPageFinished(v, url);
             injectRuntime(v, url);
+            if (mPs != null) v.evaluateJavascript(mPs, null); // dự phòng cho WebView cũ; script tự bỏ qua nếu đã chạy
         }
         // Tiêm sớm hơn onPageFinished để chặn quảng cáo ngay khi trang bắt đầu hiện; mỗi trang chỉ tiêm một lần (__apkRt).
         @Override public void onPageCommitVisible(android.webkit.WebView v, String url) {
@@ -974,6 +979,31 @@ public class MainActivity extends BridgeActivity {
     }
 
     String mRt = null;
+    String mPs = null;
+    volatile float mBrightness = -1f; // -1: theo hệ thống
+
+    void applyBrightness(float value) {
+        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = value;
+        getWindow().setAttributes(lp);
+    }
+    volatile boolean mPanelOpen = false; // Đang mở bảng cài đặt video thì tắt cử chỉ chạm đúp / giữ
+
+    // Nạp bảng Video Player Settings vào mọi khung, kể cả iframe player khác tên miền
+    void installPlayerScript() {
+        try (java.io.InputStream in = getAssets().open("public/__apk/player.js")) {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) bo.write(buf, 0, n);
+            mPs = new String(bo.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(getBridge().getWebView(), mPs, java.util.Collections.singleton("*"));
+            }
+        } catch (Exception e) {
+            android.util.Log.w("ApkForge", "Khong nap duoc player.js", e);
+        }
+    }
 
     // Trang bên ngoài (chế độ Trang web) không có runtime, nên tiêm runtime vào sau khi tải xong.
     // Trang của chính app (host localhost) đã có runtime sẵn nên bỏ qua.
@@ -1082,6 +1112,7 @@ public class MainActivity extends BridgeActivity {
         }
 
         @Override public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+            if (host.mPanelOpen) { stopFastForward(); holdConsumed = false; return super.dispatchTouchEvent(ev); }
             int action = ev.getActionMasked();
             // Khi x2 đã bật, giữ chuỗi chạm khỏi JW Player cho đến lúc người dùng nhả tay.
             if (holdConsumed) {
@@ -1177,7 +1208,7 @@ public class MainActivity extends BridgeActivity {
         } });
     }
 
-    // Chạm đúp hai bên video để tua 10 giây khi xem thường. Bắt ở lớp Activity nên hoạt động cả khi player nằm trong iframe.
+    // Chạm đúp hai bên video để tua 10 giây (cả khi xem thường và toàn màn hình). Bắt ở lớp Activity nên hoạt động cả khi player nằm trong iframe.
     long mSeekTapAt = 0;
     float mSeekTapX = 0, mSeekTapY = 0;
     boolean mSeekConsume = false;
@@ -1190,7 +1221,7 @@ public class MainActivity extends BridgeActivity {
             return true;
         }
         android.webkit.WebView wv = getBridge() == null ? null : getBridge().getWebView();
-        if (wv == null || mCustomView != null || !mPipAvailable) return super.dispatchTouchEvent(ev);
+        if (wv == null || !mPipAvailable || mPanelOpen) return super.dispatchTouchEvent(ev);
         if (action == android.view.MotionEvent.ACTION_DOWN) {
             int[] loc = new int[2];
             wv.getLocationOnScreen(loc);
@@ -1218,7 +1249,10 @@ public class MainActivity extends BridgeActivity {
     void seekFullscreenVideo(final int seconds) {
         try {
             getBridge().getWebView().evaluateJavascript(
-                "(function(){try{return window.__apkSeekActiveVideo ? window.__apkSeekActiveVideo(" + seconds + ") : false}catch(e){return false}})()", null);
+                "(function(){try{return window.__apkSeekActiveVideo ? window.__apkSeekActiveVideo(" + seconds + ") : false}catch(e){return false}})()", value -> {
+                    // Toàn màn hình thì chỉ báo trong trang bị che, nên báo bằng thông báo nổi
+                    if (mCustomView != null) toastOnUi("true".equals(value) ? ((seconds > 0 ? "+" : "-") + Math.abs(seconds) + "s") : "Không tua được");
+                });
         } catch (Exception e) {}
     }
 
@@ -1265,6 +1299,8 @@ public class MainActivity extends BridgeActivity {
         android.view.ViewGroup root = (android.view.ViewGroup) w.getDecorView().findViewById(android.R.id.content);
         root.removeView(mCustomView);
         mCustomView = null;
+        mBrightness = -1f; // thoát toàn màn hình thì trả độ sáng về hệ thống
+        applyBrightness(-1f);
         mPipVideo = false;
         mPipAvailable = false;
         w.getDecorView().setSystemUiVisibility(mPrevSysUi);
@@ -1361,6 +1397,43 @@ public class MainActivity extends BridgeActivity {
             MainActivity.this.runOnUiThread(new Runnable() {
                 public void run() { MainActivity.this.enterPipNow(); }
             });
+        }
+
+        // Độ sáng màn hình của app (0..1); chưa chỉnh thì đọc theo hệ thống
+        @JavascriptInterface
+        public float getBrightness() {
+            float b = mBrightness;
+            if (b >= 0) return b;
+            return Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128) / 255f;
+        }
+
+        @JavascriptInterface
+        public void setBrightness(final float value) {
+            mBrightness = Math.max(0.01f, Math.min(1f, value));
+            MainActivity.this.runOnUiThread(new Runnable() { public void run() { applyBrightness(mBrightness); } });
+        }
+
+        // Âm lượng media của điện thoại (0..1)
+        @JavascriptInterface
+        public float getVolume() {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            return am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) / (float) am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+        }
+
+        @JavascriptInterface
+        public void setVolume(float value) {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+            try {
+                am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.round(Math.max(0f, Math.min(1f, value)) * max), 0);
+            } catch (SecurityException e) {
+                android.util.Log.w("ApkForge", "Khong doi duoc am luong", e);
+            }
+        }
+
+        @JavascriptInterface
+        public void setPanelOpen(boolean on) {
+            MainActivity.this.mPanelOpen = on;
         }
 
         @JavascriptInterface
