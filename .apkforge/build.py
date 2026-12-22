@@ -92,6 +92,25 @@ pub = {
 if ENC:
     pub['enc'] = ENC
 (www / '__apk' / 'runtime.js').write_text((Path('.apkforge') / 'runtime.js').read_text('utf-8'), 'utf-8')
+# ---------- Chặn quảng cáo: danh sách tên miền (quảng cáo, mã độc, cờ bạc) ----------
+ADB_SRC = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling/hosts'
+ADB_SKIP = {'localhost', 'localhost.localdomain', 'local', 'broadcasthost', '0.0.0.0', 'ip6-localhost', 'ip6-loopback', 'ip6-localnet', 'ip6-mcastprefix', 'ip6-allnodes', 'ip6-allrouters', 'ip6-allhosts'}
+ADB_FALLBACK = ['doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'popads.net', 'popcash.net', 'propellerads.com', 'exoclick.com', 'juicyads.com', 'hilltopads.net', 'clickadu.com', 'trafficjunky.net', 'adcash.com']
+def adblock_hosts():
+    import urllib.request
+    hosts = set()
+    try:
+        req = urllib.request.Request(ADB_SRC, headers={'User-Agent': 'apkforge'})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            text = r.read().decode('utf-8', 'ignore')
+        for line in text.splitlines():
+            t = line.split('#', 1)[0].split()
+            if len(t) >= 2 and t[0] in ('0.0.0.0', '127.0.0.1') and t[1].lower() not in ADB_SKIP:
+                hosts.add(t[1].lower())
+    except Exception as e:
+        print('WARN: khong tai duoc danh sach chan quang cao, dung danh sach du phong:', e, flush=True)
+    return sorted(hosts) if hosts else list(ADB_FALLBACK)
+(www / '__apk' / 'adblock.txt').write_text('\n'.join(adblock_hosts()) + '\n', 'utf-8')
 inj = ('<script>window.__APK_CFG=' + json.dumps(pub).replace('</', '<\\/') + ';' + SCRIPT_CLOSE +
        '<script src="/__apk/runtime.js" charset="utf-8">' + SCRIPT_CLOSE)
 for p in www.rglob('*.htm*'):
@@ -249,11 +268,15 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         getBridge().getWebView().addJavascriptInterface(new NativeBridge(), "ApkNative");
+        // Chặn quảng cáo: đọc trạng thái đã bật (nút chỉ hiện một lần), nạp danh sách tên miền ở nền
+        mAdblock = getSharedPreferences(ADB_PREFS, Context.MODE_PRIVATE).getBoolean(ADB_KEY, false);
+        new Thread(new Runnable() { public void run() { loadAdHosts(); } }).start();
         // Nút Quay lại: trang tự đóng màn hình con nếu có (window.__apkBack() trả về true),
         // còn không thì lùi trong lịch sử WebView, và chỉ thoát app khi đã hết lịch sử
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (mCustomView != null) { hideCustomView(); return; }
                 final WebView wv = getBridge().getWebView();
                 wv.evaluateJavascript("(function(){try{return window.__apkBack&&window.__apkBack()===true?1:0}catch(e){return 0}})()", value -> {
                     if ("1".equals(value)) return;
@@ -269,29 +292,67 @@ public class MainActivity extends BridgeActivity {
         }
         // Hỗ trợ <input type="file"> trong HTML. Android sẽ hiển thị bộ chọn
         // ảnh/video/tệp của hệ thống; ứng dụng chỉ nhận URI mà người dùng chọn.
-        wv.setWebChromeClient(new android.webkit.WebChromeClient() {
-            @Override
-            public boolean onShowFileChooser(android.webkit.WebView view,
-                    android.webkit.ValueCallback<android.net.Uri[]> callback,
-                    android.webkit.WebChromeClient.FileChooserParams params) {
-                if (mFilePathCallback != null) mFilePathCallback.onReceiveValue(null);
-                mFilePathCallback = callback;
-                try {
-                    android.content.Intent intent = params.createIntent();
-                    startActivityForResult(intent, FILE_CHOOSER_REQUEST);
-                    return true;
-                } catch (Exception ex) {
-                    mFilePathCallback = null;
-                    callback.onReceiveValue(null);
-                    toastOnUi("Không mở được thư viện: " + ex.getMessage());
-                    return false;
-                }
-            }
-        });
+        // Client của WebView: giữ client gốc của Capacitor (quyền camera/micro/vị trí cho trang web),
+        // và thêm chọn tệp + toàn màn hình video. WebView chỉ bật nút toàn màn hình khi có onShowCustomView.
+        wv.setWebChromeClient(new ApkChromeClient(Build.VERSION.SDK_INT >= 26 ? wv.getWebChromeClient() : null));
         // Xin quyền thông báo ngay khi mở app (Android 13+)
         if (NOTIF && Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 103);
+        }
+    }
+
+    // Client của WebView: bọc client gốc của Capacitor, thêm chọn tệp và toàn màn hình video.
+    class ApkChromeClient extends android.webkit.WebChromeClient {
+        final android.webkit.WebChromeClient p;
+        ApkChromeClient(android.webkit.WebChromeClient p) { this.p = p; }
+
+        @Override
+        public boolean onShowFileChooser(android.webkit.WebView view,
+                android.webkit.ValueCallback<android.net.Uri[]> callback,
+                android.webkit.WebChromeClient.FileChooserParams params) {
+            if (mFilePathCallback != null) mFilePathCallback.onReceiveValue(null);
+            mFilePathCallback = callback;
+            try {
+                android.content.Intent intent = params.createIntent();
+                startActivityForResult(intent, FILE_CHOOSER_REQUEST);
+                return true;
+            } catch (Exception ex) {
+                mFilePathCallback = null;
+                callback.onReceiveValue(null);
+                toastOnUi("Không mở được thư viện: " + ex.getMessage());
+                return false;
+            }
+        }
+
+        @Override
+        public void onShowCustomView(android.view.View view, android.webkit.WebChromeClient.CustomViewCallback cb) {
+            showCustomView(view, cb);
+        }
+
+        @Override
+        public void onHideCustomView() {
+            hideCustomView();
+        }
+
+        @Override
+        public void onPermissionRequest(android.webkit.PermissionRequest request) {
+            if (p != null) p.onPermissionRequest(request); else super.onPermissionRequest(request);
+        }
+
+        @Override
+        public void onPermissionRequestCanceled(android.webkit.PermissionRequest request) {
+            if (p != null) p.onPermissionRequestCanceled(request); else super.onPermissionRequestCanceled(request);
+        }
+
+        @Override
+        public void onGeolocationPermissionsShowPrompt(String origin, android.webkit.GeolocationPermissions.Callback cb) {
+            if (p != null) p.onGeolocationPermissionsShowPrompt(origin, cb); else super.onGeolocationPermissionsShowPrompt(origin, cb);
+        }
+
+        @Override
+        public boolean onConsoleMessage(android.webkit.ConsoleMessage m) {
+            return p != null ? p.onConsoleMessage(m) : super.onConsoleMessage(m);
         }
     }
 
@@ -549,14 +610,56 @@ public class MainActivity extends BridgeActivity {
         mShown = false;
     }
 
+    // ---------- Chặn quảng cáo ----------
+    static final String ADB_PREFS = "apk_adblock";
+    static final String ADB_KEY = "on";
+    volatile boolean mAdblock = false;
+    volatile java.util.HashSet<String> mAdHosts = null;
+
+    // Nạp danh sách tên miền (mỗi dòng một tên miền) từ www/__apk/adblock.txt, do build.py chuẩn bị
+    void loadAdHosts() {
+        java.util.HashSet<String> set = new java.util.HashSet<String>();
+        try (java.io.BufferedReader br = new java.io.BufferedReader(
+                new java.io.InputStreamReader(getAssets().open("public/__apk/adblock.txt"), java.nio.charset.StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                line = line.trim().toLowerCase(java.util.Locale.ROOT);
+                if (!line.isEmpty()) set.add(line);
+            }
+        } catch (Exception e) {
+            return; // không có danh sách thì không chặn, app vẫn chạy bình thường
+        }
+        mAdHosts = set;
+    }
+
+    // Tên miền (hoặc tên miền cha của nó) có nằm trong danh sách chặn không
+    boolean isAdHost(String host) {
+        java.util.HashSet<String> set = mAdHosts;
+        if (!mAdblock || set == null || host == null || host.isEmpty()) return false;
+        String h = host.toLowerCase(java.util.Locale.ROOT);
+        while (true) {
+            if (set.contains(h)) return true;
+            int dot = h.indexOf('.');
+            if (dot < 0) return false;
+            h = h.substring(dot + 1);
+        }
+    }
+
+    // Nội dung rỗng để trang không tải quảng cáo đó
+    static android.webkit.WebResourceResponse emptyResponse() {
+        return new android.webkit.WebResourceResponse("text/plain", "UTF-8", new java.io.ByteArrayInputStream(new byte[0]));
+    }
+
     // Bọc WebViewClient của Capacitor: giữ nguyên mọi hành vi cũ, chỉ thêm việc tiêm runtime sau khi trang tải xong
     class ApkWebClient extends android.webkit.WebViewClient {
         final android.webkit.WebViewClient p;
         ApkWebClient(android.webkit.WebViewClient p) { this.p = p; }
         @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView v, android.webkit.WebResourceRequest r) {
+            if (r.getUrl() != null && isAdHost(r.getUrl().getHost())) return true; // chặn chuyển trang sang trang quảng cáo
             return p != null ? p.shouldOverrideUrlLoading(v, r) : super.shouldOverrideUrlLoading(v, r);
         }
         @Override public android.webkit.WebResourceResponse shouldInterceptRequest(android.webkit.WebView v, android.webkit.WebResourceRequest r) {
+            if (!r.isForMainFrame() && r.getUrl() != null && isAdHost(r.getUrl().getHost())) return emptyResponse();
             return p != null ? p.shouldInterceptRequest(v, r) : super.shouldInterceptRequest(v, r);
         }
         @Override public void onPageStarted(android.webkit.WebView v, String url, android.graphics.Bitmap icon) {
@@ -624,6 +727,48 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    // ---------- Toàn màn hình video (nút toàn màn hình trong trang) ----------
+    android.view.View mCustomView;
+    android.webkit.WebChromeClient.CustomViewCallback mCustomViewCb;
+    int mPrevOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+    int mPrevSysUi = 0;
+
+    void showCustomView(android.view.View view, android.webkit.WebChromeClient.CustomViewCallback cb) {
+        if (mCustomView != null) { cb.onCustomViewHidden(); return; }
+        android.view.Window w = getWindow();
+        android.view.ViewGroup root = (android.view.ViewGroup) w.getDecorView().findViewById(android.R.id.content);
+        mCustomView = view;
+        mCustomViewCb = cb;
+        mPrevSysUi = w.getDecorView().getSystemUiVisibility();
+        mPrevOrientation = getRequestedOrientation();
+        view.setBackgroundColor(android.graphics.Color.BLACK);
+        root.addView(view, new android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        w.getDecorView().setSystemUiVisibility(
+                android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        try {
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        } catch (Exception e) {}
+    }
+
+    void hideCustomView() {
+        if (mCustomView == null) return;
+        android.view.Window w = getWindow();
+        android.view.ViewGroup root = (android.view.ViewGroup) w.getDecorView().findViewById(android.R.id.content);
+        root.removeView(mCustomView);
+        mCustomView = null;
+        w.getDecorView().setSystemUiVisibility(mPrevSysUi);
+        try { setRequestedOrientation(mPrevOrientation); } catch (Exception e) {}
+        android.webkit.WebChromeClient.CustomViewCallback cb = mCustomViewCb;
+        mCustomViewCb = null;
+        if (cb != null) cb.onCustomViewHidden();
+    }
+
     @Override
     public void onPause() {
         super.onPause();
@@ -643,6 +788,19 @@ public class MainActivity extends BridgeActivity {
     }
 
     class NativeBridge {
+        // -1: không hỗ trợ (Android 7 trở xuống), 0: chưa bật, 1: đã bật
+        @JavascriptInterface
+        public int adblockState() {
+            if (Build.VERSION.SDK_INT < 26) return -1;
+            return MainActivity.this.mAdblock ? 1 : 0;
+        }
+
+        @JavascriptInterface
+        public void enableAdblock() {
+            MainActivity.this.mAdblock = true;
+            MainActivity.this.getSharedPreferences(ADB_PREFS, Context.MODE_PRIVATE).edit().putBoolean(ADB_KEY, true).apply();
+        }
+
         @JavascriptInterface
         public void showNotification(String title, String text) {
             NotificationManager nm = (NotificationManager) MainActivity.this.getSystemService(Context.NOTIFICATION_SERVICE);
