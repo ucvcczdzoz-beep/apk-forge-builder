@@ -283,6 +283,21 @@
     };
     try { Object.defineProperty(navigator, 'clipboard', { value: clip, configurable: true }); } catch (e) { try { navigator.clipboard = clip; } catch (e2) {} }
   }
+  // Nút chặn quảng cáo: hiện đến khi bấm một lần. Bấm xong thì bật chặn, nút ẩn vĩnh viễn (việc chặn vẫn chạy)
+  function adBlockBtn() {
+    if (!window.ApkNative || !ApkNative.adblockState) return;
+    var st = -1;
+    try { st = ApkNative.adblockState(); } catch (e) { return; }
+    if (st !== 0 || document.getElementById('apk-adb')) return;
+    var b = mk('button', 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);right:8px;z-index:2147483600;background:rgba(0,0,0,.6);color:#fff;border:0;border-radius:99px;padding:7px 12px;font:600 12px sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer', 'Chặn quảng cáo');
+    b.id = 'apk-adb';
+    b.onclick = function () {
+      try { ApkNative.enableAdblock(); } catch (e) { return; }
+      b.remove();
+      try { ApkNative.toast('Đã bật chặn quảng cáo'); } catch (e) {}
+    };
+    document.documentElement.appendChild(b);
+  }
   function natives() {
     window.apkNotify = function (t, b) { try { if (window.ApkNative) ApkNative.showNotification(String(t), String(b)); } catch (e) {} };
     var syncMedia = function () {
@@ -295,6 +310,7 @@
     nativeWeb();
     nativeMedia();
     nativeClipboard();
+    adBlockBtn();
   }
   natives();
   splash().then(pinGate).then(function () {
