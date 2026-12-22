@@ -5,7 +5,7 @@
   window.__apkPS = 1;
 
   var KEY = 'apk_player_settings';
-  var DEF = { unified: true, swipe: true, rate: 1, loop: false, resume: true, skipIntro: 0, fit: '', zoom: 100, flip: false, rotate: false, bright: 100, contrast: 100, sat: 100, warm: 0, boost: 100, bass: 0 };
+  var DEF = { unified: true, swipe: true, rate: 1, loop: false, resume: true, skipIntro: 0, autoNext: false, skipOutro: 0, keepAwake: false, fit: '', zoom: 100, flip: false, rotate: false, bright: 100, contrast: 100, sat: 100, warm: 0, boost: 100, bass: 0 };
   var cfg = {}, k;
   for (k in DEF) cfg[k] = DEF[k];
   try { var old = JSON.parse(localStorage.getItem(KEY) || '{}'); for (k in DEF) if (typeof old[k] === typeof DEF[k]) cfg[k] = old[k]; } catch (e) {}
@@ -91,12 +91,13 @@
   function hook(v) {
     if (seen.has(v)) return;
     seen.add(v);
-    var needStart = true;
+    var needStart = true, outroTried = false;
     var begin = function () { if (needStart && v.duration) { needStart = false; started(v); } };
     v.addEventListener('emptied', function () { needStart = true; ab.a = ab.b = null; });
     v.addEventListener('playing', function () { begin(); applyRate(v); apply(v); applyAudio(v); if (ac) ac.resume(); });
     v.addEventListener('timeupdate', function () {
       if (ab.b !== null && v === video && v.currentTime >= ab.b) v.currentTime = ab.a;
+      if (!outroTried && cfg.skipOutro && isFinite(v.duration) && v.duration >= 300 && v.duration - v.currentTime <= cfg.skipOutro) { outroTried = true; goNext(); }
       var now = Date.now();
       if (needStart || now - lastSave < 5000 || !isFinite(v.duration) || v.duration < 120) return;
       lastSave = now;
@@ -105,7 +106,39 @@
         else if (v.currentTime > 15) localStorage.setItem(posKey(v), String(Math.floor(v.currentTime)));
       } catch (e) {}
     });
-    v.addEventListener('ended', function () { if (cfg.loop) { v.currentTime = 0; v.play(); } });
+    v.addEventListener('ended', function () { if (cfg.loop) { v.currentTime = 0; v.play(); } else if (cfg.autoNext && !outroTried) { outroTried = true; goNext(); } });
+  }
+
+  /* ---------- tập tiếp theo: bấm nút "Tập sau" có sẵn trên trang; nút bị khóa (tập cuối) thì bỏ qua ---------- */
+  function goNext() {
+    var list = document.querySelectorAll('a,button');
+    for (var i = 0; i < list.length; i++) {
+      var n = list[i], t = (n.textContent || '').replace(/\s+/g, ' ').trim();
+      if (t.length > 40 || !/Tập sau/.test(t)) continue;
+      if (n.disabled || n.getAttribute('aria-disabled') === 'true') continue;
+      if (n.tagName === 'A' && !n.getAttribute('href')) continue;
+      var r = n.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;   // nút đang ẩn
+      n.click();
+      return true;
+    }
+    return false;
+  }
+
+  /* ---------- giữ màn hình sáng khi đang phát (Screen Wake Lock, chỉ dùng nếu WebView hỗ trợ) ---------- */
+  var wake = null, wakeBusy = false;
+  function keepAwake() {
+    var want = !!(cfg.keepAwake && video && !video.paused && navigator.wakeLock);
+    if (want && !wake && !wakeBusy) {
+      wakeBusy = true;
+      navigator.wakeLock.request('screen').then(function (s) {
+        wake = s;
+        s.addEventListener('release', function () { if (wake === s) wake = null; });
+      }).catch(function () {}).then(function () { wakeBusy = false; });
+    } else if (!want && wake) {
+      var s = wake; wake = null;
+      s.release().catch(function () {});
+    }
   }
 
   /* ---------- giao diện ---------- */
@@ -157,6 +190,9 @@
       onOff('Nhớ vị trí đang xem', 'resume');
       options('Tự bỏ qua đoạn đầu', [[0, 'Tắt'], [30, '30s'], [60, '60s'], [85, '85s'], [90, '90s']], cfg.skipIntro, function (x) { cfg.skipIntro = x; save(); });
       options('Hẹn giờ tạm dừng' + (sleepAt ? ' (còn ' + Math.max(1, Math.ceil((sleepAt - Date.now()) / 60000)) + ' phút)' : ''), [[0, 'Tắt'], [15, '15p'], [30, '30p'], [45, '45p'], [60, '60p']], sleepMin, function (x) { sleepMin = x; sleepAt = x ? Date.now() + x * 60000 : 0; });
+      onOff('Tự chuyển tập sau khi hết phim', 'autoNext');
+      options('Bỏ qua ED (sang tập sau khi còn lại)', [[0, 'Tắt'], [60, '60s'], [90, '90s'], [120, '120s']], cfg.skipOutro, function (x) { cfg.skipOutro = x; save(); });
+      onOff('Giữ màn hình sáng khi đang phát', 'keepAwake');
     } else if (tab === 'video') {
       var jw = null, levels = [];
       try { jw = window.jwplayer && window.jwplayer(); levels = (jw && jw.getQualityLevels && jw.getQualityLevels()) || []; } catch (e) {}
@@ -227,20 +263,11 @@
     var v = findVideo();
     if (v !== video) { video = v; hasMenu = false; entry && entry.remove(); entry = null; ab.a = ab.b = null; if (v) { hook(v); apply(v); applyRate(v); if (!v.paused) applyAudio(v); } if (panel) draw(); }
     if (sleepAt && Date.now() >= sleepAt) { sleepAt = 0; sleepMin = 0; if (video) video.pause(); if (panel) draw(); }
+    keepAwake();
     if (!video || window.innerWidth < 280) { close(); removeUi(); if (gear) gear.style.display = 'none'; return; }
     if (syncUi()) { if (gear) gear.style.display = 'none'; mount(panel); return; }
-    if (!gear) {
-      gear = btn('⚙ Tùy chỉnh', false, open);
-      gear.style.cssText += ';position:fixed;z-index:2147483500;background:rgba(0,0,0,.65);border-radius:99px;transition:opacity .25s';
-      isolate(gear);
-      peek();
-    }
     addEntry();
-    var r = video.getBoundingClientRect();
-    gear.style.display = hasMenu ? 'none' : 'block'; // player có bảng Cài đặt thì không cần nút nổi
-    gear.style.top = Math.max(8, r.top + 8) + 'px';
-    gear.style.right = Math.max(8, window.innerWidth - r.right + 8) + 'px';
-    mount(gear); mount(panel);
+    mount(panel);
   }
   /* ---------- vuốt dọc khi toàn màn hình: nửa trái chỉnh độ sáng, nửa phải chỉnh âm lượng ---------- */
   var sw = null, hud = null, hudT = 0;
@@ -376,6 +403,17 @@
 
   /* ---------- player chung: thanh điều khiển của app phủ lên player của web ---------- */
   var ui = null, ctl = null, uiT = 0, uiP = {}, dragging = false, hold = null, held = false;
+  // Ẩn giao diện của web (thanh điều khiển, nút giữa, menu Cài đặt của JW Player) khi thanh điều khiển của app đang hiện.
+  // Chỉ có tác dụng khi <html> có class apk-ps-on; tắt "Player chung của app" thì giao diện web hiện lại như cũ.
+  var WEB_SKIN = '.jw-controls,.jw-controlbar,.jw-display,.jw-logo,.jw-title,.jw-settings-menu,.jw-rightclick';
+  var skinStyle = null;
+  function webSkin(on) {
+    if (on && !skinStyle) {
+      skinStyle = el('style', null, WEB_SKIN.split(',').map(function (s) { return 'html.apk-ps-on ' + s; }).join(',') + '{display:none!important}');
+      (document.head || document.documentElement).appendChild(skinStyle);
+    }
+    document.documentElement.classList.toggle('apk-ps-on', !!on);
+  }
   // Khối player: tổ tiên ngoài cùng có cùng kích thước với video
   function playerBox(v) {
     var box = v, r = v.getBoundingClientRect(), p = v.parentElement;
@@ -472,7 +510,7 @@
     });
     showCtl();
   }
-  function removeUi() { endHoldUi(); if (ui) { ui.remove(); ui = ctl = null; dragging = false; clearTimeout(uiT); } }
+  function removeUi() { endHoldUi(); webSkin(false); if (ui) { ui.remove(); ui = ctl = null; dragging = false; clearTimeout(uiT); } }
   function placeUi() {
     if (!ui || !video) return;
     var r = playerBox(video).getBoundingClientRect();
@@ -482,7 +520,7 @@
   function syncUi() {
     if (!wantUi()) { removeUi(); return false; }
     if (!ui) buildUi();
-    mount(ui); placeUi(); refreshUi();
+    mount(ui); placeUi(); refreshUi(); webSkin(true);
     return true;
   }
 
