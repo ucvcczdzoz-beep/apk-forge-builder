@@ -152,7 +152,12 @@
   // Trong APK: WebView không có Notification API và không tự lưu tệp blob, nên chuyển sang Java qua ApkNative
   function saveLink(a) {
     var href = a.href || '';
-    if (!/^(blob:|data:)/.test(href)) return false;
+    if (!/^(blob:|data:)/.test(href)) {
+      if (/^https?:/.test(href) && window.ApkNative && ApkNative.downloadUrl) {
+        try { ApkNative.downloadUrl(href, a.getAttribute('download') || ''); return true; } catch (e) {}
+      }
+      return false;
+    }
     var name = a.getAttribute('download') || 'tep';
     fetch(href).then(function (r) { return r.blob(); }).then(function (blob) {
       var fr = new FileReader();
@@ -374,6 +379,25 @@
     } catch (e) {}
   }
 
+  // Chất lượng cao nhất (JW Player nằm trong trang): khi bắt đầu phát, chọn mức phân giải lớn nhất mà nguồn cung cấp.
+  // Nếu nguồn không có 4K thì không có gì để chọn; player trong iframe khác domain không điều khiển được.
+  var pickedQuality = false;
+  function bestQuality() {
+    if (pickedQuality) return;
+    try {
+      var jw = typeof window.jwplayer === 'function' ? window.jwplayer() : null;
+      if (!jw || typeof jw.getQualityLevels !== 'function' || typeof jw.setCurrentQuality !== 'function') return;
+      var levels = jw.getQualityLevels() || [], best = null, bh = 0;
+      levels.forEach(function (l) {
+        var lab = String(l.label || ''), h = Number(l.height) || 0;
+        if (!h) h = /4k/i.test(lab) ? 2160 : (/2k/i.test(lab) ? 1440 : (parseInt(lab, 10) || 0));
+        if (h > bh) { bh = h; best = l; }
+      });
+      if (best && bh > 0 && typeof best.index === 'number') { jw.setCurrentQuality(best.index); pickedQuality = true; }
+    } catch (e) {}
+  }
+  document.addEventListener('play', bestQuality, true);
+
   // Cử chỉ video: chạm đúp hai bên để tua 10 giây; giữ để phát x2.
   // Không chặn thanh tiến trình và không để double-tap tiếp tục kích hoạt hành vi mặc định của player.
   function videoGestures() {
@@ -501,8 +525,11 @@
     };
     window.__apkSeekActiveVideo = function (delta) {
       var ok = seekActiveRaw(delta);
-      if (ok) showTip(null, (Number(delta) > 0 ? '+' : '-') + Math.abs(Number(delta)) + 's');
-      return ok;
+      if (ok) { showTip(null, (Number(delta) > 0 ? '+' : '-') + Math.abs(Number(delta)) + 's'); return true; }
+      var f = findEmbeddedPlayerFrame() || document.querySelector('iframe[src]'), host = '';
+      try { host = f && f.src ? new URL(f.src).hostname : ''; } catch (e) {}
+      showTip(null, 'Không tua được' + (host ? ' · player ở ' + host : ' · video không nằm trong trang'));
+      return false;
     };
     var fullscreenRateVideo = null, fullscreenOriginalRate = 1;
     var fullscreenRateJw = null, fullscreenOriginalJwRate = 1;
