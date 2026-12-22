@@ -377,10 +377,12 @@
       cur = null;
     };
     document.addEventListener('pointerdown', function (e) {
-      if (e.target && e.target.closest && e.target.closest('button,a,input,select,textarea,[role="button"]')) { last = null; return; }
+      if (e.target && e.target.closest && e.target.closest('button,a,input,select,textarea,[role="button"],[role="slider"]')) { last = null; return; }
       var v = videoAt(e.clientX, e.clientY);
       if (!v) { last = null; return; }
       var r = v.getBoundingClientRect();
+      // Dải dưới của video là chỗ thanh tiến trình của trang: không xử lý ở đây để việc tua trên thanh đó vẫn hoạt động
+      if (e.clientY > r.top + r.height * 0.75) { last = null; return; }
       var side = e.clientX < r.left + r.width / 2 ? -1 : 1;
       var now = Date.now();
       if (last && last.v === v && last.side === side && now - last.t < DBL &&
@@ -558,7 +560,7 @@
     addStyle('html.apk-pip,html.apk-pip body{background:#000!important}' +
       'html.apk-pip body *{visibility:hidden!important}' +
       'html.apk-pip video.apk-pip-v{visibility:visible!important}' +
-      'html.apk-pip #apk-adb,html.apk-pip [data-apk-mini]{display:none!important}');
+      'html.apk-pip #apk-adb,html.apk-pip #apk-pip,html.apk-pip [data-apk-mini]{display:none!important}');
     var el = null, saved = null;
     window.__apkPip = function (on) {
       var root = document.documentElement;
@@ -581,6 +583,16 @@
       }
     };
   }
+  // Nút "Cửa sổ nổi": chỉ hiện khi đang phát video, bấm để thu video thành cửa sổ nổi ngay (không cần bấm Home)
+  function pipButton() {
+    if (!window.ApkNative || !ApkNative.enterPip) return;
+    var b = mk('button', 'position:fixed;left:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);z-index:2147483600;background:rgba(0,0,0,.6);color:#fff;border:0;border-radius:99px;padding:8px 14px;font:600 13px sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer;display:none', 'Cửa sổ nổi');
+    b.id = 'apk-pip';
+    b.onclick = function () { try { ApkNative.enterPip(); } catch (e) {} };
+    document.documentElement.appendChild(b);
+    window.__apkPipBtn = function (on) { b.style.display = on ? '' : 'none'; };
+  }
+
   function natives() {
     window.apkNotify = function (t, b) { try { if (window.ApkNative) ApkNative.showNotification(String(t), String(b)); } catch (e) {} };
     var syncMedia = function () {
@@ -590,6 +602,7 @@
         if (window.ApkNative) {
           ApkNative.keepAlive(!!on);
           if (ApkNative.setPipVideo) ApkNative.setPipVideo(!!vid);
+          if (window.__apkPipBtn) window.__apkPipBtn(!!vid);
         }
       } catch (e) {}
     };
@@ -602,6 +615,7 @@
     videoGestures();
     miniPlayer();
     pipMode();
+    pipButton();
   }
   natives();
   splash().then(pinGate).then(function () {
