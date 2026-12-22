@@ -1000,11 +1000,37 @@ public class MainActivity extends BridgeActivity {
         long lastTapAt = 0;
         float lastTapX = 0, lastTapY = 0;
         boolean consumeSecondTap = false;
-        VideoFullscreenFrame(Context c, MainActivity h) { super(c); host = h; setFocusable(false); }
+        final android.os.Handler holdHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        final Runnable startFastForward = new Runnable() {
+            @Override public void run() {
+                if (holdActive) {
+                    holdTriggered = true;
+                    lastTapAt = 0;
+                    host.setFullscreenVideoRate(2.0f);
+                }
+            }
+        };
+        boolean holdActive = false;
+        boolean holdTriggered = false;
+        float downX = 0, downY = 0;
+        VideoFullscreenFrame(Context c, MainActivity h) {
+            super(c); host = h; setFocusable(false);
+            // Bắt giữ để phát x2 ở fullscreen; không để long-press bật bảng thông tin JW Player.
+            setLongClickable(true);
+            setOnLongClickListener(v -> true);
+        }
+        void stopFastForward() {
+            holdHandler.removeCallbacks(startFastForward);
+            if (holdTriggered) host.setFullscreenVideoRate(1.0f);
+            holdActive = false;
+            holdTriggered = false;
+        }
         @Override public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
             int action = ev.getActionMasked();
             if (action == android.view.MotionEvent.ACTION_DOWN) {
+                stopFastForward();
                 float x = ev.getX(), y = ev.getY();
+                downX = x; downY = y;
                 boolean onPipButton = false;
                 if (host.mCustomPipButton != null) {
                     int[] loc = new int[2]; host.mCustomPipButton.getLocationOnScreen(loc);
@@ -1013,8 +1039,10 @@ public class MainActivity extends BridgeActivity {
                         && ry >= loc[1] && ry <= loc[1] + host.mCustomPipButton.getHeight();
                 }
                 if (onPipButton) {
-                    lastTapAt = 0; // Không bắt double-tap trên chính nút PiP.
+                    lastTapAt = 0; // Không bắt gesture trên chính nút PiP.
                 } else if (getHeight() > 0 && y < getHeight() * 0.80f) {
+                    holdActive = true;
+                    holdHandler.postDelayed(startFastForward, 350);
                     long now = System.currentTimeMillis();
                     float dx = x - lastTapX, dy = y - lastTapY;
                     boolean second = lastTapAt > 0 && now - lastTapAt <= 330 && (dx * dx + dy * dy) <= dp(72) * dp(72);
@@ -1029,6 +1057,15 @@ public class MainActivity extends BridgeActivity {
                 } else {
                     lastTapAt = 0; // Không can thiệp thanh tiến trình / nút native ở mép dưới.
                 }
+            }
+            if (action == android.view.MotionEvent.ACTION_MOVE && holdActive && !holdTriggered) {
+                if (Math.abs(ev.getX() - downX) > dp(14) || Math.abs(ev.getY() - downY) > dp(14)) {
+                    holdHandler.removeCallbacks(startFastForward);
+                    holdActive = false; // Kéo thanh tiến trình không kích hoạt tua x2.
+                }
+            }
+            if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                stopFastForward(); // Nhả tay là trở về tốc độ bình thường.
             }
             if (consumeSecondTap) {
                 if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) consumeSecondTap = false;
@@ -1045,12 +1082,23 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception e) {}
     }
 
+    void setFullscreenVideoRate(final float rate) {
+        try {
+            getBridge().getWebView().evaluateJavascript(
+                "(function(){try{return window.__apkSetActiveVideoRate ? window.__apkSetActiveVideoRate(" + rate + ") : false}catch(e){return false}})()", null);
+        } catch (Exception e) {}
+    }
+
     void showCustomView(android.view.View view, android.webkit.WebChromeClient.CustomViewCallback cb) {
         if (mCustomView != null) { cb.onCustomViewHidden(); return; }
         android.view.Window w = getWindow();
         android.view.ViewGroup root = (android.view.ViewGroup) w.getDecorView().findViewById(android.R.id.content);
         VideoFullscreenFrame frame = new VideoFullscreenFrame(this, this);
         frame.setBackgroundColor(android.graphics.Color.BLACK);
+        // Vô hiệu hóa long-press trên custom view video (JW Player thường hiện menu/info khi giữ lâu).
+        view.setLongClickable(true);
+        view.setOnLongClickListener(v -> true);
+        view.setHapticFeedbackEnabled(false);
         frame.addView(view, new android.widget.FrameLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
         mCustomView = frame;
@@ -1070,11 +1118,38 @@ public class MainActivity extends BridgeActivity {
             pip.setBackground(pipBg);
             pip.setContentDescription("Mở video trong cửa sổ nổi");
             pip.setElevation(dp(8));
-            pip.setOnClickListener(v -> enterPipNow());
             android.widget.FrameLayout.LayoutParams pp = new android.widget.FrameLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                 android.view.Gravity.TOP | android.view.Gravity.END);
             pp.topMargin = dp(18); pp.rightMargin = dp(16);
+            final float[] drag = new float[4];
+            final boolean[] moved = new boolean[1];
+            pip.setOnTouchListener((v, ev) -> {
+                if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                    drag[0] = ev.getRawX(); drag[1] = ev.getRawY();
+                    drag[2] = pip.getX(); drag[3] = pip.getY(); moved[0] = false;
+                    return true;
+                }
+                if (ev.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
+                    float dx = ev.getRawX() - drag[0], dy = ev.getRawY() - drag[1];
+                    if (Math.abs(dx) > dp(5) || Math.abs(dy) > dp(5)) moved[0] = true;
+                    if (moved[0]) {
+                        int maxX = Math.max(0, frame.getWidth() - pip.getWidth());
+                        int maxY = Math.max(0, frame.getHeight() - pip.getHeight());
+                        int x = Math.max(0, Math.min(maxX, (int)(drag[2] + dx)));
+                        int y = Math.max(0, Math.min(maxY, (int)(drag[3] + dy)));
+                        pp.gravity = android.view.Gravity.TOP | android.view.Gravity.LEFT;
+                        pp.leftMargin = x; pp.topMargin = y; pp.rightMargin = 0;
+                        pip.setLayoutParams(pp);
+                    }
+                    return true;
+                }
+                if (ev.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+                    if (!moved[0]) enterPipNow();
+                    return true;
+                }
+                return true;
+            });
             frame.addView(pip, pp);
             mCustomPipButton = pip;
         }
