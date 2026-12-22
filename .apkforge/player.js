@@ -230,8 +230,9 @@
       isolate(gear);
       peek();
     }
+    addEntry();
     var r = video.getBoundingClientRect();
-    gear.style.display = 'block';
+    gear.style.display = hasMenu ? 'none' : 'block'; // player có bảng Cài đặt thì không cần nút nổi
     gear.style.top = Math.max(8, r.top + 8) + 'px';
     gear.style.right = Math.max(8, window.innerWidth - r.right + 8) + 'px';
     mount(gear); mount(panel);
@@ -293,7 +294,71 @@
     sw = null;
   }
 
+  /* ---------- lệnh tua / x2 từ lớp native, chuyển tiếp vào iframe player ---------- */
+  var heldVideo = null, heldRate = 1;
+  function runCmd(name, val) {
+    var v = findVideo();
+    if (!v) return false;
+    if (name === 'seek') {
+      if (!isFinite(v.duration)) return false;
+      v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + val));
+      showHud((val > 0 ? '+' : '−') + Math.abs(val) + 's');
+    } else if (val > 1) {
+      if (heldVideo !== v) { heldVideo = v; heldRate = v.playbackRate || 1; }
+      v.playbackRate = val;
+      showHud('▶▶ x' + val);
+    } else if (heldVideo) {
+      heldVideo.playbackRate = heldRate;
+      heldVideo = null;
+    }
+    return true;
+  }
+  function sendDown(name, val) {
+    var frames = document.querySelectorAll('iframe');
+    for (var i = 0; i < frames.length; i++) {
+      try { frames[i].contentWindow.postMessage({ apkPsCmd: name, val: val }, '*'); } catch (e) {}
+    }
+    return frames.length > 0;
+  }
+  // Trả về true khi video không nằm ở khung này và lệnh đã được gửi xuống iframe
+  window.__apkFrameCmd = function (name, val) { return findVideo() ? false : sendDown(name, val); };
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (window.parent === window || e.source !== window.parent || !d || (d.apkPsCmd !== 'seek' && d.apkPsCmd !== 'rate') || !isFinite(d.val)) return;
+    if (!runCmd(d.apkPsCmd, Number(d.val))) sendDown(d.apkPsCmd, d.val);
+  });
+
+  /* ---------- thêm mục "Tùy chỉnh" vào bảng Cài đặt của player ---------- */
+  var entry = null, hasMenu = false;
+  function addEntry() {
+    if ((entry && entry.isConnected) || !video || !document.body) return;
+    var walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), node;
+    while ((node = walk.nextNode())) {
+      if (node.nodeValue.trim() !== 'Giao diện') continue;
+      // Leo lên tới khối chứa cả các mục anh em; con trực tiếp của khối đó là một mục menu
+      var item = node.parentElement, list = item.parentElement, found = false;
+      for (var up = 0; up < 4 && list && list !== document.body; up++) {
+        var all = list.textContent;
+        if (all.indexOf('Âm thanh') >= 0 && all.indexOf('Phụ đề') >= 0) { found = true; break; }
+        item = list; list = list.parentElement;
+      }
+      if (!found) continue;
+      entry = item.cloneNode(true);
+      [entry].concat([].slice.call(entry.querySelectorAll('*'))).forEach(function (n) {
+        [].slice.call(n.attributes).forEach(function (a) { if (a.name === 'id' || a.name.indexOf('data-') === 0) n.removeAttribute(a.name); });
+      });
+      var w = document.createTreeWalker(entry, NodeFilter.SHOW_TEXT), t;
+      while ((t = w.nextNode())) if (t.nodeValue.trim() === 'Giao diện') t.nodeValue = 'Tùy chỉnh';
+      isolate(entry);
+      entry.addEventListener('click', function (e) { e.preventDefault(); if (!panel) open(); });
+      list.appendChild(entry);
+      hasMenu = true;
+      return;
+    }
+  }
+
   function boot() {
+    document.addEventListener('click', function () { setTimeout(addEntry, 80); }, true);
     var active = { capture: true, passive: false };
     document.addEventListener('touchstart', swipeStart, active);
     document.addEventListener('touchmove', swipeMove, active);
