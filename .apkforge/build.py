@@ -94,9 +94,14 @@ if ENC:
 (www / '__apk' / 'runtime.js').write_text((Path('.apkforge') / 'runtime.js').read_text('utf-8'), 'utf-8')
 # ---------- Chặn quảng cáo: gộp 3 danh sách tên miền (quảng cáo, mã độc, cờ bạc) ----------
 ADB_SOURCES = [
-    ('hosts', 'https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling/hosts'),
+    # General advertising / tracking domains (hosts format)
+    ('hosts', 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts'),
+    # Vietnamese ad domains
     ('hosts', 'https://raw.githubusercontent.com/bigdargon/hostsVN/master/hosts'),
-    ('wild', 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling.txt'),
+    # Android-focused adware / tracking domains
+    ('hosts', 'https://raw.githubusercontent.com/AdAway/adaway.github.io/master/hosts.txt'),
+    # Additional ad-server domains
+    ('hosts', 'https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&mimetype=plaintext&useip=0.0.0.0'),
 ]
 ADB_SKIP = {'localhost', 'localhost.localdomain', 'local', 'broadcasthost', '0.0.0.0', 'ip6-localhost', 'ip6-loopback', 'ip6-localnet', 'ip6-mcastprefix', 'ip6-allnodes', 'ip6-allrouters', 'ip6-allhosts'}
 ADB_FALLBACK = ['doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'popads.net', 'popcash.net', 'propellerads.com', 'exoclick.com', 'juicyads.com', 'hilltopads.net', 'clickadu.com', 'trafficjunky.net', 'adcash.com']
@@ -301,8 +306,9 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(b);
         getBridge().getWebView().addJavascriptInterface(new NativeBridge(), "ApkNative");
         // Chặn quảng cáo: đọc trạng thái đã bật (nút chỉ hiện một lần), nạp danh sách tên miền ở nền
-        mAdblock = getSharedPreferences(ADB_PREFS, Context.MODE_PRIVATE).getBoolean(ADB_KEY, false);
-        new Thread(new Runnable() { public void run() { loadAdHosts(); refreshAdHosts(); } }).start();
+        mAdblock = getSharedPreferences(ADB_PREFS, Context.MODE_PRIVATE).getBoolean(ADB_KEY, true);
+        loadAdHosts(); // Nạp bộ lọc đã đóng gói trước khi WebView bắt đầu tải trang.
+        new Thread(new Runnable() { public void run() { refreshAdHosts(); } }).start();
         // Nút Quay lại: trang tự đóng màn hình con nếu có (window.__apkBack() trả về true),
         // còn không thì lùi trong lịch sử WebView, và chỉ thoát app khi đã hết lịch sử
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -648,18 +654,24 @@ public class MainActivity extends BridgeActivity {
     volatile boolean mAdblock = false;
     volatile AdStore mAdStore = null;
 
-    // Nạp danh sách: ưu tiên bản đã tải về, chưa có thì dùng danh sách đóng gói lúc build
+    // Nạp đồng thời danh sách đã lưu và danh sách đóng gói trong APK.
+    // Danh sách đóng gói có hiệu lực ngay; bản tải mới chỉ bổ sung sau khi hoàn tất.
     void loadAdHosts() {
         try {
-            long[] a = AdUpdater.loadSaved(getFilesDir());
-            if (a == null) {
-                try (java.io.InputStream in = getAssets().open("public/__apk/adblock.txt")) {
-                    a = AdUpdater.parse(in, 0);
-                }
-            }
-            if (a != null && a.length > 0) mAdStore = new AdStore(a);
+            long[] saved = AdUpdater.loadSaved(getFilesDir());
+            long[] bundled = null;
+            try (java.io.InputStream in = getAssets().open("public/__apk/adblock.txt")) {
+                bundled = AdUpdater.parse(in, 0);
+            } catch (Exception ignored) { }
+            long[] fallback = new long[ADB_FALLBACK.length];
+            for (int i = 0; i < ADB_FALLBACK.length; i++) fallback[i] = AdStore.hash(ADB_FALLBACK[i]);
+            java.util.ArrayList<long[]> parts = new java.util.ArrayList<>();
+            if (saved != null && saved.length > 0) parts.add(saved);
+            if (bundled != null && bundled.length > 0) parts.add(bundled);
+            if (fallback.length > 0) parts.add(fallback);
+            if (!parts.isEmpty()) mAdStore = new AdStore(AdUpdater.merge(parts.toArray(new long[parts.size()][])));
         } catch (Exception e) {
-            // không có danh sách thì không chặn, app vẫn chạy bình thường
+            // Giữ app hoạt động bình thường nếu tệp danh sách bị lỗi.
         }
     }
 
@@ -668,7 +680,7 @@ public class MainActivity extends BridgeActivity {
         try {
             if (!mAdblock) return;
             long[] a = AdUpdater.refresh(getFilesDir(), isWifi(), AdUpdater.URLS);
-            if (a != null) mAdStore = new AdStore(a);
+            if (a != null) loadAdHosts(); // Hợp nhất nguồn vừa cập nhật với danh sách đã đóng gói.
         } catch (Throwable t) {
             // lỗi thì giữ danh sách đang dùng
         }
@@ -687,11 +699,13 @@ public class MainActivity extends BridgeActivity {
 
     // Tên miền (hoặc tên miền cha của nó) có nằm trong danh sách chặn không
     boolean isAdHost(String host) {
+        if (!mAdblock || host == null || host.isEmpty()) return false;
         AdStore st = mAdStore;
-        if (!mAdblock || st == null || host == null || host.isEmpty()) return false;
         String h = host.toLowerCase(java.util.Locale.ROOT);
         while (true) {
-            if (st.has(h)) return true;
+            // Fallback nhỏ hoạt động kể cả khi danh sách lớn chưa nạp xong.
+            for (String d : ADB_FALLBACK) if (d.equals(h)) return true;
+            if (st != null && st.has(h)) return true;
             int dot = h.indexOf('.');
             if (dot < 0) return false;
             h = h.substring(dot + 1);
@@ -728,13 +742,14 @@ public class MainActivity extends BridgeActivity {
     // Đọc, lưu và tải lại các nguồn danh sách. Không dùng API Android nên có thể kiểm tra riêng
     static final class AdUpdater {
         static final String[] URLS = {
-            "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling/hosts",
+            "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
             "https://raw.githubusercontent.com/bigdargon/hostsVN/master/hosts",
-            "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling.txt"
+            "https://raw.githubusercontent.com/AdAway/adaway.github.io/master/hosts.txt",
+            "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&mimetype=plaintext&useip=0.0.0.0"
         };
-        static final int[] KINDS = {1, 1, 2};   // 1 = dạng hosts (0.0.0.0 tên-miền), 2 = dạng wildcard (*.tên-miền)
-        static final long GAP_MS = 0L;   // 0 = tải lại mỗi lần mở app (đặt số mili-giây nếu muốn giới hạn, ví dụ 6 giờ = 6L * 60 * 60 * 1000)
-        static final int MIN_SRC = 1000, MIN_TOTAL = 100000;
+        static final int[] KINDS = {1, 1, 1, 1}; // Tất cả nguồn dùng hosts format
+        static final long GAP_MS = 6L * 60 * 60 * 1000; // Cập nhật nền tối đa mỗi 6 giờ
+        static final int MIN_SRC = 100, MIN_TOTAL = 10000;
 
         static boolean skip(String d) {
             return d.equals("localhost") || d.equals("localhost.localdomain") || d.equals("local")
@@ -916,7 +931,7 @@ public class MainActivity extends BridgeActivity {
             return p != null ? p.shouldOverrideUrlLoading(v, r) : super.shouldOverrideUrlLoading(v, r);
         }
         @Override public android.webkit.WebResourceResponse shouldInterceptRequest(android.webkit.WebView v, android.webkit.WebResourceRequest r) {
-            if (!r.isForMainFrame() && r.getUrl() != null && isAdHost(r.getUrl().getHost())) return emptyResponse();
+            if (r.getUrl() != null && isAdHost(r.getUrl().getHost())) return emptyResponse();
             return p != null ? p.shouldInterceptRequest(v, r) : super.shouldInterceptRequest(v, r);
         }
         @Override public void onPageStarted(android.webkit.WebView v, String url, android.graphics.Bitmap icon) {
@@ -987,7 +1002,6 @@ public class MainActivity extends BridgeActivity {
     // ---------- Toàn màn hình video: bọc khung native để hỗ trợ tua 10 giây và PiP ----------
     android.view.View mCustomView;
     android.webkit.WebChromeClient.CustomViewCallback mCustomViewCb;
-    android.widget.TextView mCustomPipButton;
     int mPrevOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
     int mPrevSysUi = 0;
 
@@ -1000,76 +1014,101 @@ public class MainActivity extends BridgeActivity {
         long lastTapAt = 0;
         float lastTapX = 0, lastTapY = 0;
         boolean consumeSecondTap = false;
+        boolean holdActive = false;
+        boolean holdTriggered = false;
+        boolean holdConsumed = false;
+        long holdDownTime = 0;
+        float downX = 0, downY = 0;
         final android.os.Handler holdHandler = new android.os.Handler(android.os.Looper.getMainLooper());
         final Runnable startFastForward = new Runnable() {
             @Override public void run() {
-                if (holdActive) {
-                    holdTriggered = true;
-                    lastTapAt = 0;
-                    host.setFullscreenVideoRate(2.0f);
-                }
+                if (!holdActive || holdTriggered) return;
+                holdTriggered = true;
+                holdConsumed = true;
+                lastTapAt = 0;
+                // Cancel JW Player's original press before its long-press menu can appear.
+                dispatchCancelToPlayer();
+                host.setFullscreenVideoRate(2.0f);
             }
         };
-        boolean holdActive = false;
-        boolean holdTriggered = false;
-        float downX = 0, downY = 0;
+
         VideoFullscreenFrame(Context c, MainActivity h) {
-            super(c); host = h; setFocusable(false);
-            // Bắt giữ để phát x2 ở fullscreen; không để long-press bật bảng thông tin JW Player.
-            setLongClickable(true);
-            setOnLongClickListener(v -> true);
+            super(c);
+            host = h;
+            setFocusable(false);
+            setLongClickable(false);
         }
+
+        void dispatchCancelToPlayer() {
+            long now = android.os.SystemClock.uptimeMillis();
+            android.view.MotionEvent cancel = android.view.MotionEvent.obtain(
+                holdDownTime, now, android.view.MotionEvent.ACTION_CANCEL, downX, downY, 0);
+            try { super.dispatchTouchEvent(cancel); }
+            finally { cancel.recycle(); }
+        }
+
         void stopFastForward() {
             holdHandler.removeCallbacks(startFastForward);
             if (holdTriggered) host.setFullscreenVideoRate(1.0f);
             holdActive = false;
             holdTriggered = false;
         }
+
         @Override public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
             int action = ev.getActionMasked();
+            // Khi x2 đã bật, giữ chuỗi chạm khỏi JW Player cho đến lúc người dùng nhả tay.
+            if (holdConsumed) {
+                if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                    stopFastForward();
+                    holdConsumed = false;
+                }
+                return true;
+            }
+
             if (action == android.view.MotionEvent.ACTION_DOWN) {
                 stopFastForward();
                 float x = ev.getX(), y = ev.getY();
-                downX = x; downY = y;
-                boolean onPipButton = false;
-                if (host.mCustomPipButton != null) {
-                    int[] loc = new int[2]; host.mCustomPipButton.getLocationOnScreen(loc);
-                    float rx = ev.getRawX(), ry = ev.getRawY();
-                    onPipButton = rx >= loc[0] && rx <= loc[0] + host.mCustomPipButton.getWidth()
-                        && ry >= loc[1] && ry <= loc[1] + host.mCustomPipButton.getHeight();
-                }
-                if (onPipButton) {
-                    lastTapAt = 0; // Không bắt gesture trên chính nút PiP.
-                } else if (getHeight() > 0 && y < getHeight() * 0.80f) {
+                downX = x;
+                downY = y;
+                boolean videoArea = getHeight() > 0
+                    && y > getHeight() * 0.14f && y < getHeight() * 0.78f;
+                if (videoArea) {
+                    holdDownTime = ev.getDownTime();
                     holdActive = true;
-                    holdHandler.postDelayed(startFastForward, 350);
+                    holdHandler.postDelayed(startFastForward, 300);
                     long now = System.currentTimeMillis();
                     float dx = x - lastTapX, dy = y - lastTapY;
-                    boolean second = lastTapAt > 0 && now - lastTapAt <= 330 && (dx * dx + dy * dy) <= dp(72) * dp(72);
+                    boolean second = lastTapAt > 0 && now - lastTapAt <= 330
+                        && (dx * dx + dy * dy) <= dp(72) * dp(72);
                     if (second) {
+                        holdHandler.removeCallbacks(startFastForward);
+                        holdActive = false;
                         lastTapAt = 0;
                         consumeSecondTap = true;
                         if (x < getWidth() * 0.45f) host.seekFullscreenVideo(-10);
                         else if (x > getWidth() * 0.55f) host.seekFullscreenVideo(10);
                     } else {
-                        lastTapAt = now; lastTapX = x; lastTapY = y;
+                        lastTapAt = now;
+                        lastTapX = x;
+                        lastTapY = y;
                     }
                 } else {
-                    lastTapAt = 0; // Không can thiệp thanh tiến trình / nút native ở mép dưới.
+                    lastTapAt = 0;
                 }
             }
+
             if (action == android.view.MotionEvent.ACTION_MOVE && holdActive && !holdTriggered) {
                 if (Math.abs(ev.getX() - downX) > dp(14) || Math.abs(ev.getY() - downY) > dp(14)) {
                     holdHandler.removeCallbacks(startFastForward);
-                    holdActive = false; // Kéo thanh tiến trình không kích hoạt tua x2.
+                    holdActive = false; // Kéo thanh điều khiển không kích hoạt x2.
                 }
             }
             if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
-                stopFastForward(); // Nhả tay là trở về tốc độ bình thường.
+                stopFastForward();
             }
             if (consumeSecondTap) {
                 if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) consumeSecondTap = false;
-                return true; // Không để double-tap thứ hai đóng chế độ fullscreen của Android.
+                return true;
             }
             return super.dispatchTouchEvent(ev);
         }
@@ -1095,64 +1134,16 @@ public class MainActivity extends BridgeActivity {
         android.view.ViewGroup root = (android.view.ViewGroup) w.getDecorView().findViewById(android.R.id.content);
         VideoFullscreenFrame frame = new VideoFullscreenFrame(this, this);
         frame.setBackgroundColor(android.graphics.Color.BLACK);
-        // Vô hiệu hóa long-press trên custom view video (JW Player thường hiện menu/info khi giữ lâu).
-        view.setLongClickable(true);
-        view.setOnLongClickListener(v -> true);
+        // Parent intercepts long-hold and cancels the original player touch before JW opens its info panel.
+        view.setLongClickable(false);
+        view.setOnLongClickListener(null);
         view.setHapticFeedbackEnabled(false);
+        try { getBridge().getWebView().evaluateJavascript("window.__apkPipBtn && window.__apkPipBtn(false)", null); } catch (Exception ignored) {}
         frame.addView(view, new android.widget.FrameLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
         mCustomView = frame;
         mCustomViewCb = cb;
         mPipVideo = true; mPipAvailable = true; // Video đang mở ở chế độ fullscreen, kể cả khi được nhúng trong iframe.
-        if (Build.VERSION.SDK_INT >= 26) {
-            android.widget.TextView pip = new android.widget.TextView(this);
-            pip.setText("▣  Cửa sổ nổi");
-            pip.setTextColor(android.graphics.Color.WHITE);
-            pip.setTextSize(13);
-            pip.setGravity(android.view.Gravity.CENTER);
-            pip.setPadding(dp(13), dp(9), dp(13), dp(9));
-            android.graphics.drawable.GradientDrawable pipBg = new android.graphics.drawable.GradientDrawable();
-            pipBg.setColor(0xD91B1B28);
-            pipBg.setCornerRadius(dp(22));
-            pipBg.setStroke(dp(1), 0x66FFFFFF);
-            pip.setBackground(pipBg);
-            pip.setContentDescription("Mở video trong cửa sổ nổi");
-            pip.setElevation(dp(8));
-            android.widget.FrameLayout.LayoutParams pp = new android.widget.FrameLayout.LayoutParams(
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.TOP | android.view.Gravity.END);
-            pp.topMargin = dp(18); pp.rightMargin = dp(16);
-            final float[] drag = new float[4];
-            final boolean[] moved = new boolean[1];
-            pip.setOnTouchListener((v, ev) -> {
-                if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
-                    drag[0] = ev.getRawX(); drag[1] = ev.getRawY();
-                    drag[2] = pip.getX(); drag[3] = pip.getY(); moved[0] = false;
-                    return true;
-                }
-                if (ev.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
-                    float dx = ev.getRawX() - drag[0], dy = ev.getRawY() - drag[1];
-                    if (Math.abs(dx) > dp(5) || Math.abs(dy) > dp(5)) moved[0] = true;
-                    if (moved[0]) {
-                        int maxX = Math.max(0, frame.getWidth() - pip.getWidth());
-                        int maxY = Math.max(0, frame.getHeight() - pip.getHeight());
-                        int x = Math.max(0, Math.min(maxX, (int)(drag[2] + dx)));
-                        int y = Math.max(0, Math.min(maxY, (int)(drag[3] + dy)));
-                        pp.gravity = android.view.Gravity.TOP | android.view.Gravity.LEFT;
-                        pp.leftMargin = x; pp.topMargin = y; pp.rightMargin = 0;
-                        pip.setLayoutParams(pp);
-                    }
-                    return true;
-                }
-                if (ev.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
-                    if (!moved[0]) enterPipNow();
-                    return true;
-                }
-                return true;
-            });
-            frame.addView(pip, pp);
-            mCustomPipButton = pip;
-        }
         mPrevSysUi = w.getDecorView().getSystemUiVisibility();
         mPrevOrientation = getRequestedOrientation();
         root.addView(frame, new android.view.ViewGroup.LayoutParams(
@@ -1173,7 +1164,6 @@ public class MainActivity extends BridgeActivity {
         android.view.ViewGroup root = (android.view.ViewGroup) w.getDecorView().findViewById(android.R.id.content);
         root.removeView(mCustomView);
         mCustomView = null;
-        mCustomPipButton = null;
         mPipVideo = false;
         mPipAvailable = false;
         w.getDecorView().setSystemUiVisibility(mPrevSysUi);
@@ -1181,7 +1171,7 @@ public class MainActivity extends BridgeActivity {
         android.webkit.WebChromeClient.CustomViewCallback cb = mCustomViewCb;
         mCustomViewCb = null;
         if (cb != null) cb.onCustomViewHidden();
-        try { getBridge().getWebView().evaluateJavascript("window.__apkSyncMedia && window.__apkSyncMedia()", null); } catch (Exception e) {}
+        try { getBridge().getWebView().evaluateJavascript("window.__apkSyncMedia && window.__apkSyncMedia(); window.__apkPipBtn && window.__apkPipBtn(true)", null); } catch (Exception e) {}
     }
 
     // ---------- Hình trong hình (PiP) ----------
@@ -1212,7 +1202,6 @@ public class MainActivity extends BridgeActivity {
         try {
             android.webkit.WebView wv = getBridge().getWebView();
             if (inPip) wv.onResume(); // giữ WebView chạy trong PiP.
-            if (mCustomPipButton != null) mCustomPipButton.setVisibility(inPip ? android.view.View.GONE : android.view.View.VISIBLE);
             if (mCustomView == null) wv.evaluateJavascript("window.__apkPip && window.__apkPip(" + inPip + ")", null);
             else wv.evaluateJavascript("window.__apkSyncMedia && window.__apkSyncMedia()", null);
         } catch (Exception e) {}
