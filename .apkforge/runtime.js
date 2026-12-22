@@ -455,6 +455,38 @@
       scan(document, 0);
       return chosen ? seek(chosen, amount) : false;
     };
+    var fullscreenRateVideo = null, fullscreenOriginalRate = 1;
+    window.__apkSetActiveVideoRate = function (rate) {
+      var requested = Number(rate) || 1, chosen = null;
+      var scanRate = function (doc, depth) {
+        if (!doc || depth > 3 || chosen) return;
+        try {
+          var vs = doc.querySelectorAll('video');
+          for (var i = 0; i < vs.length; i++) {
+            if (!vs[i].paused && !vs[i].ended && vs[i].readyState >= 1) { chosen = vs[i]; break; }
+          }
+          if (!chosen) for (var j = 0; j < vs.length; j++) if (vs[j].readyState >= 1) { chosen = vs[j]; break; }
+          if (chosen) return;
+          var frames = doc.querySelectorAll('iframe');
+          for (var k = 0; k < frames.length && !chosen; k++) {
+            try { if (frames[k].contentDocument) scanRate(frames[k].contentDocument, depth + 1); } catch (e) {}
+          }
+        } catch (e) {}
+      };
+      if (requested > 1) {
+        scanRate(document, 0);
+        if (!chosen) return false;
+        fullscreenRateVideo = chosen;
+        fullscreenOriginalRate = Number(chosen.playbackRate) || 1;
+        try { chosen.playbackRate = requested; return true; } catch (e) { return false; }
+      }
+      if (fullscreenRateVideo) {
+        try { fullscreenRateVideo.playbackRate = fullscreenOriginalRate; } catch (e) {}
+        fullscreenRateVideo = null;
+        return true;
+      }
+      return false;
+    };
   }
 
   // Cửa sổ nổi (mini player): đang phát mà cuộn video đi khỏi màn hình thì video thu nhỏ thành cửa sổ nổi ở góc.
@@ -654,7 +686,24 @@
     var b = mk('button', 'position:fixed;left:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 76px);z-index:2147483600;background:rgba(18,18,28,.88);color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:99px;padding:10px 15px;font:700 13px sans-serif;letter-spacing:.1px;box-shadow:0 3px 14px rgba(0,0,0,.4);cursor:pointer;display:none;touch-action:manipulation', '▣  Cửa sổ nổi');
     b.id = 'apk-pip';
     b.setAttribute('aria-label', 'Mở trình phát trong cửa sổ nổi');
-    b.onclick = function (e) { if (e) { e.preventDefault(); e.stopPropagation(); } try { ApkNative.enterPip(); } catch (err) {} };
+    b.onclick = function (e) { if (e) { e.preventDefault(); e.stopPropagation(); } if (b.__dragged) { b.__dragged = false; return; } try { ApkNative.enterPip(); } catch (err) {} };
+    // Có thể kéo nút PiP đến vị trí không che phụ đề hoặc điều khiển của trang.
+    var drag = null;
+    b.addEventListener('pointerdown', function(e) {
+      drag = {x:e.clientX,y:e.clientY,left:b.getBoundingClientRect().left,top:b.getBoundingClientRect().top,moved:false};
+      try { b.setPointerCapture(e.pointerId); } catch(err) {}
+    });
+    b.addEventListener('pointermove', function(e) {
+      if (!drag) return;
+      var dx=e.clientX-drag.x, dy=e.clientY-drag.y;
+      if (Math.abs(dx)>5 || Math.abs(dy)>5) drag.moved=true;
+      if (!drag.moved) return;
+      b.style.left=Math.max(0,Math.min(innerWidth-b.offsetWidth,drag.left+dx))+'px';
+      b.style.top=Math.max(0,Math.min(innerHeight-b.offsetHeight,drag.top+dy))+'px';
+      b.style.right='auto'; b.style.bottom='auto';
+    });
+    b.addEventListener('pointerup', function(){ if(drag && drag.moved) b.__dragged=true; drag=null; });
+    b.addEventListener('pointercancel', function(){drag=null;});
     document.documentElement.appendChild(b);
     window.__apkPipBtn = function (on) { b.style.display = on ? 'block' : 'none'; };
   }
@@ -685,6 +734,24 @@
     nativeClipboard();
     adBlockBtn();
     adCosmetic();
+    // Ẩn nút chụp ảnh của website nằm đè góc phải khung phim; không đụng quyền camera của Android.
+    function hidePlayerCaptureButton() {
+      try {
+        document.querySelectorAll('button,[role="button"],a').forEach(function(el) {
+          var r=el.getBoundingClientRect();
+          if (r.width < 24 || r.height < 24 || r.width > 100 || r.height > 100) return;
+          var hint=[el.getAttribute('aria-label'),el.getAttribute('title'),el.getAttribute('data-title'),el.textContent].join(' ').toLowerCase();
+          var svg=el.querySelector('svg');
+          var icon=svg ? (svg.getAttribute('class')||'')+' '+(svg.innerHTML||'') : '';
+          if (/(screenshot|take.?photo|capture|chụp ảnh|chup anh)/i.test(hint) ||
+              (/(camera|photo|screenshot)/i.test(icon) && r.right > innerWidth*0.72 && r.top < innerHeight*0.65)) {
+            el.style.setProperty('display','none','important');
+          }
+        });
+      } catch(e) {}
+    }
+    hidePlayerCaptureButton();
+    try { new MutationObserver(hidePlayerCaptureButton).observe(document.documentElement,{childList:true,subtree:true}); } catch(e) {}
     videoGestures();
     miniPlayer();
     pipMode();
