@@ -92,24 +92,42 @@ pub = {
 if ENC:
     pub['enc'] = ENC
 (www / '__apk' / 'runtime.js').write_text((Path('.apkforge') / 'runtime.js').read_text('utf-8'), 'utf-8')
-# ---------- Chặn quảng cáo: danh sách tên miền (quảng cáo, mã độc, cờ bạc) ----------
-ADB_SRC = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling/hosts'
+# ---------- Chặn quảng cáo: gộp 3 danh sách tên miền (quảng cáo, mã độc, cờ bạc) ----------
+ADB_SOURCES = [
+    ('hosts', 'https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling/hosts'),
+    ('hosts', 'https://raw.githubusercontent.com/bigdargon/hostsVN/master/hosts'),
+    ('wild', 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling.txt'),
+]
 ADB_SKIP = {'localhost', 'localhost.localdomain', 'local', 'broadcasthost', '0.0.0.0', 'ip6-localhost', 'ip6-loopback', 'ip6-localnet', 'ip6-mcastprefix', 'ip6-allnodes', 'ip6-allrouters', 'ip6-allhosts'}
 ADB_FALLBACK = ['doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'popads.net', 'popcash.net', 'propellerads.com', 'exoclick.com', 'juicyads.com', 'hilltopads.net', 'clickadu.com', 'trafficjunky.net', 'adcash.com']
 def adblock_hosts():
     import urllib.request
     hosts = set()
-    try:
-        req = urllib.request.Request(ADB_SRC, headers={'User-Agent': 'apkforge'})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            text = r.read().decode('utf-8', 'ignore')
-        for line in text.splitlines():
-            t = line.split('#', 1)[0].split()
-            if len(t) >= 2 and t[0] in ('0.0.0.0', '127.0.0.1') and t[1].lower() not in ADB_SKIP:
-                hosts.add(t[1].lower())
-    except Exception as e:
-        print('WARN: khong tai duoc danh sach chan quang cao, dung danh sach du phong:', e, flush=True)
-    return sorted(hosts) if hosts else list(ADB_FALLBACK)
+    for kind, url in ADB_SOURCES:
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'apkforge'})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                text = r.read().decode('utf-8', 'ignore')
+            before = len(hosts)
+            for raw in text.splitlines():
+                line = raw.split('#', 1)[0].strip().lower()
+                if not line:
+                    continue
+                if kind == 'hosts':
+                    t = line.split()
+                    if len(t) < 2 or t[0] not in ('0.0.0.0', '127.0.0.1'):
+                        continue
+                    d = t[1]
+                else:
+                    d = line[2:] if line.startswith('*.') else line
+                if '.' in d and ' ' not in d and d not in ADB_SKIP:
+                    hosts.add(d)
+            print('Chặn quảng cáo: +%d tên miền từ %s' % (len(hosts) - before, url.split('/')[4]), flush=True)
+        except Exception as e:
+            print('WARN: khong tai duoc', url, e, flush=True)
+    if not hosts:
+        hosts.update(ADB_FALLBACK)
+    return sorted(hosts, key=lambda d: d.encode('utf-8'))
 (www / '__apk' / 'adblock.txt').write_text('\n'.join(adblock_hosts()) + '\n', 'utf-8')
 inj = ('<script>window.__APK_CFG=' + json.dumps(pub).replace('</', '<\\/') + ';' + SCRIPT_CLOSE +
        '<script src="/__apk/runtime.js" charset="utf-8">' + SCRIPT_CLOSE)
@@ -614,34 +632,87 @@ public class MainActivity extends BridgeActivity {
     static final String ADB_PREFS = "apk_adblock";
     static final String ADB_KEY = "on";
     volatile boolean mAdblock = false;
-    volatile java.util.HashSet<String> mAdHosts = null;
+    volatile AdStore mAdStore = null;
 
-    // Nạp danh sách tên miền (mỗi dòng một tên miền) từ www/__apk/adblock.txt, do build.py chuẩn bị
+    // Nạp danh sách tên miền (đã sắp xếp, mỗi dòng một tên miền) từ www/__apk/adblock.txt
     void loadAdHosts() {
-        java.util.HashSet<String> set = new java.util.HashSet<String>();
-        try (java.io.BufferedReader br = new java.io.BufferedReader(
-                new java.io.InputStreamReader(getAssets().open("public/__apk/adblock.txt"), java.nio.charset.StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                line = line.trim().toLowerCase(java.util.Locale.ROOT);
-                if (!line.isEmpty()) set.add(line);
-            }
+        try (java.io.InputStream in = getAssets().open("public/__apk/adblock.txt")) {
+            mAdStore = AdStore.load(in);
         } catch (Exception e) {
-            return; // không có danh sách thì không chặn, app vẫn chạy bình thường
+            // không có danh sách thì không chặn, app vẫn chạy bình thường
         }
-        mAdHosts = set;
     }
 
     // Tên miền (hoặc tên miền cha của nó) có nằm trong danh sách chặn không
     boolean isAdHost(String host) {
-        java.util.HashSet<String> set = mAdHosts;
-        if (!mAdblock || set == null || host == null || host.isEmpty()) return false;
+        AdStore st = mAdStore;
+        if (!mAdblock || st == null || host == null || host.isEmpty()) return false;
         String h = host.toLowerCase(java.util.Locale.ROOT);
         while (true) {
-            if (set.contains(h)) return true;
+            byte[] k = h.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (st.has(k)) return true;
             int dot = h.indexOf('.');
             if (dot < 0) return false;
             h = h.substring(dot + 1);
+        }
+    }
+
+    // Kho tên miền: một mảng byte đã sắp xếp, tìm bằng nhị phân. Khoảng 800.000 tên miền, tốn vài chục MB
+    static final class AdStore {
+        private final byte[] buf;
+        private final int[] start;
+        private final int[] end;
+        private final int n;
+
+        private AdStore(byte[] buf, int[] start, int[] end, int n) {
+            this.buf = buf;
+            this.start = start;
+            this.end = end;
+            this.n = n;
+        }
+
+        static AdStore load(java.io.InputStream in) throws java.io.IOException {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(1 << 20);
+            byte[] tmp = new byte[65536];
+            int r;
+            while ((r = in.read(tmp)) != -1) bo.write(tmp, 0, r);
+            byte[] buf = bo.toByteArray();
+            int lines = 1;
+            for (byte x : buf) if (x == '\n') lines++;
+            int[] st = new int[lines];
+            int[] en = new int[lines];
+            int n = 0, s = 0;
+            for (int i = 0; i <= buf.length; i++) {
+                if (i == buf.length || buf[i] == '\n') {
+                    if (i > s) { st[n] = s; en[n] = i; n++; }
+                    s = i + 1;
+                }
+            }
+            return new AdStore(buf, st, en, n);
+        }
+
+        boolean has(byte[] k) {
+            int lo = 0, hi = n - 1;
+            while (lo <= hi) {
+                int mid = (lo + hi) >>> 1;
+                int c = cmp(mid, k);
+                if (c == 0) return true;
+                if (c < 0) lo = mid + 1; else hi = mid - 1;
+            }
+            return false;
+        }
+
+        private int cmp(int i, byte[] k) {
+            int p = start[i], e = end[i], q = 0;
+            while (p < e && q < k.length) {
+                int x = buf[p] & 0xff, y = k[q] & 0xff;
+                if (x != y) return x - y;
+                p++;
+                q++;
+            }
+            if (p < e) return 1;
+            if (q < k.length) return -1;
+            return 0;
         }
     }
 
@@ -793,6 +864,11 @@ public class MainActivity extends BridgeActivity {
         public int adblockState() {
             if (Build.VERSION.SDK_INT < 26) return -1;
             return MainActivity.this.mAdblock ? 1 : 0;
+        }
+
+        @JavascriptInterface
+        public boolean isAdHost(String host) {
+            return MainActivity.this.isAdHost(host);
         }
 
         @JavascriptInterface
