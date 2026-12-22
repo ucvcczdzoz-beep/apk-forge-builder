@@ -1036,6 +1036,33 @@ public class MainActivity extends BridgeActivity {
         long holdDownTime = 0;
         float downX = 0, downY = 0;
         final android.os.Handler holdHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        android.widget.TextView videoHud;
+        final Runnable hideHud = new Runnable() { @Override public void run() { if (videoHud != null) videoHud.animate().alpha(0f).setDuration(180).withEndAction(() -> videoHud.setVisibility(android.view.View.GONE)).start(); } };
+        void showHud(String message, boolean sticky) {
+            if (videoHud == null) {
+                videoHud = new android.widget.TextView(host);
+                videoHud.setTextColor(android.graphics.Color.rgb(190,255,207));
+                videoHud.setTextSize(15);
+                videoHud.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+                videoHud.setGravity(android.view.Gravity.CENTER);
+                videoHud.setPadding(dp(18), dp(11), dp(18), dp(11));
+                android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+                bg.setColor(android.graphics.Color.argb(225, 0, 18, 7));
+                bg.setCornerRadius(dp(14));
+                bg.setStroke(dp(1), android.graphics.Color.rgb(45,220,100));
+                videoHud.setBackground(bg);
+                videoHud.setElevation(dp(16));
+                videoHud.setClickable(false); videoHud.setFocusable(false);
+                addView(videoHud, new android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.Gravity.CENTER));
+            }
+            holdHandler.removeCallbacks(hideHud);
+            videoHud.setText(message);
+            videoHud.setVisibility(android.view.View.VISIBLE);
+            videoHud.setAlpha(1f);
+            if (!sticky) holdHandler.postDelayed(hideHud, 1000);
+        }
         final Runnable startFastForward = new Runnable() {
             @Override public void run() {
                 if (!holdActive || holdTriggered) return;
@@ -1045,6 +1072,7 @@ public class MainActivity extends BridgeActivity {
                 // Cancel JW Player's original press before its long-press menu can appear.
                 dispatchCancelToPlayer();
                 host.setFullscreenVideoRate(2.0f);
+                showHud("▶  2.0×  FAST FORWARD", true);
             }
         };
 
@@ -1065,7 +1093,7 @@ public class MainActivity extends BridgeActivity {
 
         void stopFastForward() {
             holdHandler.removeCallbacks(startFastForward);
-            if (holdTriggered) host.setFullscreenVideoRate(1.0f);
+            if (holdTriggered) { host.setFullscreenVideoRate(1.0f); showHud("1.0×  NORMAL", false); }
             holdActive = false;
             holdTriggered = false;
         }
@@ -1130,18 +1158,24 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    void showFullscreenVideoHud(String message, boolean sticky) {
+        if (mCustomView instanceof VideoFullscreenFrame) ((VideoFullscreenFrame) mCustomView).showHud(message, sticky);
+    }
+
     void seekFullscreenVideo(final int seconds) {
         try {
             getBridge().getWebView().evaluateJavascript(
-                "(function(){try{return window.__apkSeekActiveVideo ? window.__apkSeekActiveVideo(" + seconds + ") : false}catch(e){return false}})()", null);
-        } catch (Exception e) {}
+                "(function(){try{return window.__apkSeekActiveVideo ? window.__apkSeekActiveVideo(" + seconds + ") : false}catch(e){return false}})()",
+                value -> showFullscreenVideoHud(Boolean.parseBoolean(value) ? (seconds > 0 ? "+10s  SEEK FORWARD" : "−10s  SEEK BACK") : "SEEK NOT SUPPORTED BY PLAYER", false));
+        } catch (Exception e) { showFullscreenVideoHud("SEEK ERROR", false); }
     }
 
     void setFullscreenVideoRate(final float rate) {
         try {
             getBridge().getWebView().evaluateJavascript(
-                "(function(){try{return window.__apkSetActiveVideoRate ? window.__apkSetActiveVideoRate(" + rate + ") : false}catch(e){return false}})()", null);
-        } catch (Exception e) {}
+                "(function(){try{return window.__apkSetActiveVideoRate ? window.__apkSetActiveVideoRate(" + rate + ") : false}catch(e){return false}})()",
+                value -> { if (rate > 1f && !Boolean.parseBoolean(value)) showFullscreenVideoHud("2.0× NOT SUPPORTED", false); });
+        } catch (Exception e) { if (rate > 1f) showFullscreenVideoHud("2.0× NOT SUPPORTED", false); }
     }
 
     void showCustomView(android.view.View view, android.webkit.WebChromeClient.CustomViewCallback cb) {
