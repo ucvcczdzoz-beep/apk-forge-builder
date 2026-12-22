@@ -651,6 +651,22 @@ public class MainActivity extends BridgeActivity {
     // ---------- Chặn quảng cáo ----------
     static final String ADB_PREFS = "apk_adblock";
     static final String ADB_KEY = "on";
+    // Danh sách dự phòng native: khai báo riêng trong MainActivity.java.
+    // ADB_FALLBACK ở phần Python chỉ dùng để tạo file hosts, không tự xuất hiện trong Java.
+    static final String[] ADB_FALLBACK = {
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "popads.net",
+        "popcash.net",
+        "propellerads.com",
+        "exoclick.com",
+        "juicyads.com",
+        "hilltopads.net",
+        "clickadu.com",
+        "trafficjunky.net",
+        "adcash.com"
+    };
     volatile boolean mAdblock = false;
     volatile AdStore mAdStore = null;
 
