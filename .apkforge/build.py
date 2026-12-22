@@ -214,6 +214,8 @@ if 'android:configChanges="' in tag_act:
                   tag_act, 1)
 else:
     tag2 = tag_act.replace('<activity', '<activity android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"', 1)
+if 'android:resizeableActivity="' not in tag2:
+    tag2 = tag2.replace('<activity', '<activity android:resizeableActivity="true"', 1)
 tag2 = tag2.replace('<activity', '<activity android:screenOrientation="%s" android:supportsPictureInPicture="true"' % ori, 1)
 s = s.replace(tag_act, tag2, 1)
 mf.write_text(s)
@@ -982,22 +984,103 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    // ---------- Toàn màn hình video (nút toàn màn hình trong trang) ----------
+    // ---------- Toàn màn hình video: bọc khung native để hỗ trợ tua 10 giây và PiP ----------
     android.view.View mCustomView;
     android.webkit.WebChromeClient.CustomViewCallback mCustomViewCb;
+    android.widget.TextView mCustomPipButton;
     int mPrevOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
     int mPrevSysUi = 0;
+
+    int dp(float value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
+
+    // Bắt double-tap ở lớp native vì khi video fullscreen, WebView chuyển touch sang custom view;
+    // document-level JavaScript không còn nhận pointer events. Dải dưới vẫn dành cho seekbar gốc.
+    class VideoFullscreenFrame extends android.widget.FrameLayout {
+        final MainActivity host;
+        long lastTapAt = 0;
+        float lastTapX = 0, lastTapY = 0;
+        boolean consumeSecondTap = false;
+        VideoFullscreenFrame(Context c, MainActivity h) { super(c); host = h; setFocusable(false); }
+        @Override public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+            int action = ev.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                float x = ev.getX(), y = ev.getY();
+                boolean onPipButton = false;
+                if (host.mCustomPipButton != null) {
+                    int[] loc = new int[2]; host.mCustomPipButton.getLocationOnScreen(loc);
+                    float rx = ev.getRawX(), ry = ev.getRawY();
+                    onPipButton = rx >= loc[0] && rx <= loc[0] + host.mCustomPipButton.getWidth()
+                        && ry >= loc[1] && ry <= loc[1] + host.mCustomPipButton.getHeight();
+                }
+                if (onPipButton) {
+                    lastTapAt = 0; // Không bắt double-tap trên chính nút PiP.
+                } else if (getHeight() > 0 && y < getHeight() * 0.80f) {
+                    long now = System.currentTimeMillis();
+                    float dx = x - lastTapX, dy = y - lastTapY;
+                    boolean second = lastTapAt > 0 && now - lastTapAt <= 330 && (dx * dx + dy * dy) <= dp(72) * dp(72);
+                    if (second) {
+                        lastTapAt = 0;
+                        consumeSecondTap = true;
+                        if (x < getWidth() * 0.45f) host.seekFullscreenVideo(-10);
+                        else if (x > getWidth() * 0.55f) host.seekFullscreenVideo(10);
+                    } else {
+                        lastTapAt = now; lastTapX = x; lastTapY = y;
+                    }
+                } else {
+                    lastTapAt = 0; // Không can thiệp thanh tiến trình / nút native ở mép dưới.
+                }
+            }
+            if (consumeSecondTap) {
+                if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) consumeSecondTap = false;
+                return true; // Không để double-tap thứ hai đóng chế độ fullscreen của Android.
+            }
+            return super.dispatchTouchEvent(ev);
+        }
+    }
+
+    void seekFullscreenVideo(final int seconds) {
+        try {
+            getBridge().getWebView().evaluateJavascript(
+                "(function(){try{return window.__apkSeekActiveVideo ? window.__apkSeekActiveVideo(" + seconds + ") : false}catch(e){return false}})()", null);
+        } catch (Exception e) {}
+    }
 
     void showCustomView(android.view.View view, android.webkit.WebChromeClient.CustomViewCallback cb) {
         if (mCustomView != null) { cb.onCustomViewHidden(); return; }
         android.view.Window w = getWindow();
         android.view.ViewGroup root = (android.view.ViewGroup) w.getDecorView().findViewById(android.R.id.content);
-        mCustomView = view;
+        VideoFullscreenFrame frame = new VideoFullscreenFrame(this, this);
+        frame.setBackgroundColor(android.graphics.Color.BLACK);
+        frame.addView(view, new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        mCustomView = frame;
         mCustomViewCb = cb;
+        mPipVideo = true; mPipAvailable = true; // Video đang mở ở chế độ fullscreen, kể cả khi được nhúng trong iframe.
+        if (Build.VERSION.SDK_INT >= 26) {
+            android.widget.TextView pip = new android.widget.TextView(this);
+            pip.setText("▣  Cửa sổ nổi");
+            pip.setTextColor(android.graphics.Color.WHITE);
+            pip.setTextSize(13);
+            pip.setGravity(android.view.Gravity.CENTER);
+            pip.setPadding(dp(13), dp(9), dp(13), dp(9));
+            android.graphics.drawable.GradientDrawable pipBg = new android.graphics.drawable.GradientDrawable();
+            pipBg.setColor(0xD91B1B28);
+            pipBg.setCornerRadius(dp(22));
+            pipBg.setStroke(dp(1), 0x66FFFFFF);
+            pip.setBackground(pipBg);
+            pip.setContentDescription("Mở video trong cửa sổ nổi");
+            pip.setElevation(dp(8));
+            pip.setOnClickListener(v -> enterPipNow());
+            android.widget.FrameLayout.LayoutParams pp = new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP | android.view.Gravity.END);
+            pp.topMargin = dp(18); pp.rightMargin = dp(16);
+            frame.addView(pip, pp);
+            mCustomPipButton = pip;
+        }
         mPrevSysUi = w.getDecorView().getSystemUiVisibility();
         mPrevOrientation = getRequestedOrientation();
-        view.setBackgroundColor(android.graphics.Color.BLACK);
-        root.addView(view, new android.view.ViewGroup.LayoutParams(
+        root.addView(frame, new android.view.ViewGroup.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
         w.getDecorView().setSystemUiVisibility(
                 android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -1006,9 +1089,7 @@ public class MainActivity extends BridgeActivity {
                 | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
-        try {
-            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-        } catch (Exception e) {}
+        try { setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE); } catch (Exception e) {}
     }
 
     void hideCustomView() {
@@ -1017,27 +1098,37 @@ public class MainActivity extends BridgeActivity {
         android.view.ViewGroup root = (android.view.ViewGroup) w.getDecorView().findViewById(android.R.id.content);
         root.removeView(mCustomView);
         mCustomView = null;
+        mCustomPipButton = null;
+        mPipVideo = false;
+        mPipAvailable = false;
         w.getDecorView().setSystemUiVisibility(mPrevSysUi);
         try { setRequestedOrientation(mPrevOrientation); } catch (Exception e) {}
         android.webkit.WebChromeClient.CustomViewCallback cb = mCustomViewCb;
         mCustomViewCb = null;
         if (cb != null) cb.onCustomViewHidden();
+        try { getBridge().getWebView().evaluateJavascript("window.__apkSyncMedia && window.__apkSyncMedia()", null); } catch (Exception e) {}
     }
 
     // ---------- Hình trong hình (PiP) ----------
-    volatile boolean mPipVideo = false;   // trang đang phát video (runtime báo qua ApkNative.setPipVideo)
+    volatile boolean mPipVideo = false; // Chỉ true khi có video thực sự đang phát hoặc custom fullscreen.
+    volatile boolean mPipAvailable = false; // Có phần tử video/player iframe để mở PiP thủ công.
 
-    // Bấm Home khi đang phát video thì vào chế độ hình trong hình
+    void enterPipNow() {
+        if (Build.VERSION.SDK_INT < 26 || (!mPipAvailable && mCustomView == null)) return;
+        try {
+            android.app.PictureInPictureParams params = new android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(new android.util.Rational(16, 9)).build();
+            boolean entered = enterPictureInPictureMode(params);
+            if (!entered) toastOnUi("Thiết bị chưa cho phép cửa sổ nổi cho ứng dụng này.");
+        } catch (Exception e) { toastOnUi("Không thể mở cửa sổ nổi trên thiết bị này."); }
+    }
+
+    // Bấm Home khi đang phát video hoặc đang ở fullscreen video thì vào PiP.
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (!mPipVideo || mCustomView != null || Build.VERSION.SDK_INT < 26) return;
-        try {
-            enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder()
-                .setAspectRatio(new android.util.Rational(16, 9)).build());
-        } catch (Exception e) {
-            // máy hoặc cấu hình không hỗ trợ PiP thì thôi
-        }
+        if ((!mPipVideo && mCustomView == null) || Build.VERSION.SDK_INT < 26) return;
+        enterPipNow();
     }
 
     @Override
@@ -1045,10 +1136,11 @@ public class MainActivity extends BridgeActivity {
         super.onPictureInPictureModeChanged(inPip, cfg);
         try {
             android.webkit.WebView wv = getBridge().getWebView();
-            if (inPip) wv.onResume();   // giữ video chạy khi cửa sổ đã thu nhỏ
-            wv.evaluateJavascript("window.__apkPip && window.__apkPip(" + inPip + ")", null);
-        } catch (Exception e) {
-        }
+            if (inPip) wv.onResume(); // giữ WebView chạy trong PiP.
+            if (mCustomPipButton != null) mCustomPipButton.setVisibility(inPip ? android.view.View.GONE : android.view.View.VISIBLE);
+            if (mCustomView == null) wv.evaluateJavascript("window.__apkPip && window.__apkPip(" + inPip + ")", null);
+            else wv.evaluateJavascript("window.__apkSyncMedia && window.__apkSyncMedia()", null);
+        } catch (Exception e) {}
     }
 
     @Override
@@ -1088,19 +1180,21 @@ public class MainActivity extends BridgeActivity {
             MainActivity.this.mPipVideo = on;
         }
 
-        // Nút "Cửa sổ nổi" trong trang: vào hình trong hình ngay, không cần bấm Home
+        @JavascriptInterface
+        public void setPipAvailable(boolean on) {
+            MainActivity.this.mPipAvailable = on;
+        }
+
+        @JavascriptInterface
+        public boolean isPipSupported() {
+            return Build.VERSION.SDK_INT >= 26;
+        }
+
+        // Nút "Cửa sổ nổi" trong trang hoặc lớp fullscreen native.
         @JavascriptInterface
         public void enterPip() {
             MainActivity.this.runOnUiThread(new Runnable() {
-                public void run() {
-                    if (!MainActivity.this.mPipVideo || MainActivity.this.mCustomView != null || Build.VERSION.SDK_INT < 26) return;
-                    try {
-                        MainActivity.this.enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder()
-                            .setAspectRatio(new android.util.Rational(16, 9)).build());
-                    } catch (Exception e) {
-                        // máy không hỗ trợ thì thôi
-                    }
-                }
+                public void run() { MainActivity.this.enterPipNow(); }
             });
         }
 
