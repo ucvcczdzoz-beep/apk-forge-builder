@@ -1249,9 +1249,9 @@ public class MainActivity extends BridgeActivity {
     void seekFullscreenVideo(final int seconds) {
         try {
             getBridge().getWebView().evaluateJavascript(
-                "(function(){try{return window.__apkSeekActiveVideo ? window.__apkSeekActiveVideo(" + seconds + ") : false}catch(e){return false}})()", value -> {
+                "(function(){try{if(window.__apkFrameCmd&&window.__apkFrameCmd('seek'," + seconds + "))return 'frame';return window.__apkSeekActiveVideo ? window.__apkSeekActiveVideo(" + seconds + ") : false}catch(e){return false}})()", value -> {
                     // Toàn màn hình thì chỉ báo trong trang bị che, nên báo bằng thông báo nổi
-                    if (mCustomView != null) toastOnUi("true".equals(value) ? ((seconds > 0 ? "+" : "-") + Math.abs(seconds) + "s") : "Không tua được");
+                    if (mCustomView != null && !"\"frame\"".equals(value)) toastOnUi("true".equals(value) ? ((seconds > 0 ? "+" : "-") + Math.abs(seconds) + "s") : "Không tua được");
                 });
         } catch (Exception e) {}
     }
@@ -1259,7 +1259,7 @@ public class MainActivity extends BridgeActivity {
     void setFullscreenVideoRate(final float rate) {
         try {
             getBridge().getWebView().evaluateJavascript(
-                "(function(){try{return window.__apkSetActiveVideoRate ? window.__apkSetActiveVideoRate(" + rate + ") : false}catch(e){return false}})()", null);
+                "(function(){try{if(window.__apkFrameCmd&&window.__apkFrameCmd('rate'," + rate + "))return true;return window.__apkSetActiveVideoRate ? window.__apkSetActiveVideoRate(" + rate + ") : false}catch(e){return false}})()", null);
         } catch (Exception e) {}
     }
 
