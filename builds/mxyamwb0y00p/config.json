@@ -1,0 +1,40 @@
+{
+  "mode": "url",
+  "url": "https://animehay18.site/",
+  "appName": "ANIME HAY",
+  "package": "com.app.animehay",
+  "version": "1.0.0",
+  "versionCode": 10000,
+  "minSdk": 24,
+  "orientation": "auto",
+  "links": "app",
+  "topbar": false,
+  "toolbarTitle": "",
+  "splash": {
+    "on": true,
+    "pos": "center",
+    "textColor": "#FFFFFF",
+    "type": "color",
+    "light": "#1b1d2a",
+    "dark": "#0f1017",
+    "skippable": false,
+    "fade": false,
+    "loader": "spinner-text"
+  },
+  "security": {
+    "pin": false,
+    "anticopy": true,
+    "crash": false
+  },
+  "permissions": [
+    "notif",
+    "biometric",
+    "bgKeep",
+    "runJs",
+    "battery"
+  ],
+  "background": {
+    "serviceType": "special"
+  },
+  "iconBorder": "none"
+}
