@@ -328,6 +328,12 @@ public class MainActivity extends BridgeActivity {
         if (Build.VERSION.SDK_INT >= 26) {
             wv.setWebViewClient(new ApkWebClient(wv.getWebViewClient()));
         }
+        // Tải tệp như trình duyệt: mọi phản hồi tải về (link http/https) đi qua startDownload.
+        wv.setDownloadListener(new android.webkit.DownloadListener() {
+            @Override public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
+                startDownload(url, android.webkit.URLUtil.guessFileName(url, contentDisposition, mimetype), userAgent, mimetype);
+            }
+        });
         // Hỗ trợ <input type="file"> trong HTML. Android sẽ hiển thị bộ chọn
         // ảnh/video/tệp của hệ thống; ứng dụng chỉ nhận URI mà người dùng chọn.
         // Client của WebView: giữ client gốc của Capacitor (quyền camera/micro/vị trí cho trang web),
@@ -1135,6 +1141,42 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    // Tải tệp qua DownloadManager: hệ thống tự ghi vào Tải xuống, kèm cookie và trang nguồn để tải được video cần đăng nhập hoặc chống hotlink.
+    // Trên Android 9 trở xuống app cần quyền bộ nhớ, nên xin quyền trước rồi báo người dùng bấm tải lại.
+    void startDownload(final String url, final String fileName, final String userAgent, final String mime) {
+        runOnUiThread(new Runnable() { public void run() {
+            if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
+                toastOnUi("Liên kết này không tải trực tiếp được");
+                return;
+            }
+            if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 104);
+                toastOnUi("Hãy cấp quyền bộ nhớ rồi bấm tải lại");
+                return;
+            }
+            try {
+                android.webkit.WebView wv = getBridge().getWebView();
+                String name = (fileName == null || fileName.trim().isEmpty()) ? "tep" : fileName.trim();
+                name = name.replace('/', '_').replace('\\', '_');
+                android.app.DownloadManager.Request req = new android.app.DownloadManager.Request(android.net.Uri.parse(url));
+                String cookie = android.webkit.CookieManager.getInstance().getCookie(url);
+                if (cookie != null && !cookie.isEmpty()) req.addRequestHeader("Cookie", cookie);
+                String ref = wv.getUrl();
+                if (ref != null && !ref.isEmpty()) req.addRequestHeader("Referer", ref);
+                String ua = (userAgent != null && !userAgent.isEmpty()) ? userAgent : wv.getSettings().getUserAgentString();
+                if (ua != null && !ua.isEmpty()) req.addRequestHeader("User-Agent", ua);
+                if (mime != null && !mime.isEmpty()) req.setMimeType(mime);
+                req.setTitle(name);
+                req.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                req.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name);
+                ((android.app.DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(req);
+                toastOnUi("Đang tải " + name + ". Xem tiến trình ở thanh thông báo");
+            } catch (Exception e) {
+                toastOnUi("Không tải được: " + e.getMessage());
+            }
+        } });
+    }
+
     // Chạm đúp hai bên video để tua 10 giây khi xem thường. Bắt ở lớp Activity nên hoạt động cả khi player nằm trong iframe.
     long mSeekTapAt = 0;
     float mSeekTapX = 0, mSeekTapY = 0;
@@ -1439,6 +1481,12 @@ public class MainActivity extends BridgeActivity {
             } catch (Exception e) {
                 toastOnUi("Không lưu được tệp: " + e.getMessage());
             }
+        }
+
+        // Link http(s) có thuộc tính download: JS gọi hàm này để tải qua DownloadManager
+        @JavascriptInterface
+        public void downloadUrl(String url, String name) {
+            startDownload(url, name, null, null);
         }
 
         @JavascriptInterface
