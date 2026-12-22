@@ -341,13 +341,14 @@
     } catch (e) {}
   }
 
-  // Cử chỉ trên trình phát video: chạm đúp bên trái/phải để lùi/tới 10 giây; giữ ngón tay để tua x2 (thả ra thì về tốc độ cũ)
+  // Cử chỉ video: chạm đúp hai bên để tua 10 giây; giữ để phát x2.
+  // Không chặn thanh tiến trình và không để double-tap tiếp tục kích hoạt hành vi mặc định của player.
   function videoGestures() {
-    var SEEK = 10, HOLD = 350, DBL = 300, DIST = 60, MOVE = 12;
+    var SEEK = 10, HOLD = 350, DBL = 320, DIST = 64, MOVE = 12;
     var tip = null, last = null, cur = null;
     var showTip = function (v, text) {
       if (!tip) {
-        tip = mk('div', 'position:fixed;z-index:2147483500;pointer-events:none;padding:8px 16px;border-radius:99px;background:rgba(0,0,0,.6);color:#fff;font:600 16px sans-serif;transform:translate(-50%,-50%);opacity:0;transition:opacity .2s');
+        tip = mk('div', 'position:fixed;z-index:2147483500;pointer-events:none;padding:8px 16px;border-radius:99px;background:rgba(0,0,0,.72);color:#fff;font:700 16px sans-serif;transform:translate(-50%,-50%);opacity:0;transition:opacity .18s');
         document.documentElement.appendChild(tip);
       }
       var r = v.getBoundingClientRect();
@@ -366,32 +367,54 @@
       }
       return null;
     };
-    var seek = function (v, d) {
-      var max = isFinite(v.duration) ? v.duration : Infinity;
-      v.currentTime = Math.max(0, Math.min(max, (v.currentTime || 0) + d));
+    var seek = function (v, delta) {
+      try {
+        if (!v || v.readyState < 1) return false;
+        var now = Number(v.currentTime) || 0;
+        var target = now + delta;
+        if (v.seekable && v.seekable.length) {
+          var range = -1;
+          for (var i = 0; i < v.seekable.length; i++) {
+            if (now >= v.seekable.start(i) - 0.25 && now <= v.seekable.end(i) + 0.25) { range = i; break; }
+          }
+          if (range < 0) range = delta < 0 ? 0 : v.seekable.length - 1;
+          target = Math.max(v.seekable.start(range), Math.min(v.seekable.end(range), target));
+        } else if (isFinite(v.duration)) {
+          target = Math.max(0, Math.min(v.duration, target));
+        } else {
+          return false;
+        }
+        v.currentTime = target;
+        return true;
+      } catch (err) { return false; }
     };
     var endHold = function () {
       if (!cur) return;
       clearTimeout(cur.timer);
-      if (cur.held) cur.v.playbackRate = cur.rate;
+      if (cur.held) { try { cur.v.playbackRate = cur.rate; } catch (e) {} }
       cur = null;
     };
+    var suppress = function (e) {
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    };
     document.addEventListener('pointerdown', function (e) {
-      if (e.target && e.target.closest && e.target.closest('button,a,input,select,textarea,[role="button"],[role="slider"]')) { last = null; return; }
+      if (e.target && e.target.closest && e.target.closest('button,a,input,select,textarea,[role="button"],[role="slider"],.vjs-control,.jw-controlbar,.plyr__controls')) { last = null; return; }
       var v = videoAt(e.clientX, e.clientY);
       if (!v) { last = null; return; }
       var r = v.getBoundingClientRect();
-      // Dải dưới của video là chỗ thanh tiến trình của trang: không xử lý ở đây để việc tua trên thanh đó vẫn hoạt động
-      if (e.clientY > r.top + r.height * 0.75) { last = null; return; }
+      // Chừa phần dưới cho thanh tua và các nút điều khiển gốc của website.
+      if (e.clientY > r.top + r.height * 0.78) { last = null; return; }
       var side = e.clientX < r.left + r.width / 2 ? -1 : 1;
       var now = Date.now();
-      if (last && last.v === v && last.side === side && now - last.t < DBL &&
-          Math.abs(e.clientX - last.x) < DIST && Math.abs(e.clientY - last.y) < DIST) {
+      if (last && last.v === v && last.side === side && now - last.t <= DBL &&
+          Math.abs(e.clientX - last.x) <= DIST && Math.abs(e.clientY - last.y) <= DIST) {
         clearTimeout(last.timer);
         last = null;
         endHold();
-        seek(v, side * SEEK);
-        showTip(v, (side > 0 ? '+' : '-') + SEEK + 's');
+        suppress(e);
+        showTip(v, (seek(v, side * SEEK) ? (side > 0 ? '+' : '-') + SEEK + 's' : 'Không thể tua'));
         return;
       }
       endHold();
@@ -399,22 +422,39 @@
       cand.timer = setTimeout(function () {
         if (cur !== cand) return;
         cand.held = true;
-        cand.rate = v.playbackRate;
-        v.playbackRate = 2;
-        showTip(v, 'Tua x2');
+        try { cand.rate = v.playbackRate; v.playbackRate = 2; showTip(v, 'Tua x2'); } catch (err) {}
       }, HOLD);
       cur = cand;
       last = cand;
     }, true);
-    var up = function () { endHold(); };
-    document.addEventListener('pointerup', up, true);
-    document.addEventListener('pointercancel', up, true);
+    document.addEventListener('pointerup', function () { endHold(); }, true);
+    document.addEventListener('pointercancel', function () { endHold(); last = null; }, true);
     document.addEventListener('pointermove', function (e) {
       if (cur && !cur.held && (Math.abs(e.clientX - cur.x) > MOVE || Math.abs(e.clientY - cur.y) > MOVE)) {
         clearTimeout(cur.timer);
         cur = null;
+        last = null;
       }
     }, true);
+    // API dùng cho lớp fullscreen Android (khi video nằm trong WebChromeClient custom view).
+    window.__apkSeekActiveVideo = function (delta) {
+      var amount = Number(delta) || 0, chosen = null;
+      var scan = function (doc, depth) {
+        if (!doc || depth > 3 || chosen) return;
+        try {
+          var vs = doc.querySelectorAll('video');
+          for (var i = 0; i < vs.length; i++) if (!vs[i].paused && !vs[i].ended && vs[i].readyState >= 1) { chosen = vs[i]; break; }
+          if (!chosen) for (var j = 0; j < vs.length; j++) if (vs[j].readyState >= 1) { chosen = vs[j]; break; }
+          if (chosen) return;
+          var frames = doc.querySelectorAll('iframe');
+          for (var k = 0; k < frames.length && !chosen; k++) {
+            try { if (frames[k].contentDocument) scan(frames[k].contentDocument, depth + 1); } catch (e) {}
+          }
+        } catch (e) {}
+      };
+      scan(document, 0);
+      return chosen ? seek(chosen, amount) : false;
+    };
   }
 
   // Cửa sổ nổi (mini player): đang phát mà cuộn video đi khỏi màn hình thì video thu nhỏ thành cửa sổ nổi ở góc.
@@ -554,59 +594,92 @@
     } catch (e) {}
   }
 
-  // Hình trong hình: khi bấm Home lúc đang phát video, Java gọi window.__apkPip(true).
-  // Video được phóng kín khung để cửa sổ PiP chỉ thấy video; hết PiP thì trả lại như cũ
+  // Tìm iframe player hiển thị (nhiều website phim nhúng video từ domain khác).
+  // Chỉ chọn iframe có dấu hiệu là player, tránh đưa iframe quảng cáo vào cửa sổ nổi.
+  function findEmbeddedPlayerFrame() {
+    var frames = document.querySelectorAll('iframe');
+    for (var i = 0; i < frames.length; i++) {
+      var f = frames[i], r = f.getBoundingClientRect();
+      if (r.width < 120 || r.height < 70 || getComputedStyle(f).display === 'none' || getComputedStyle(f).visibility === 'hidden') continue;
+      var p = f.parentElement;
+      var hint = [f.id, f.className, f.title, f.getAttribute('src'), f.getAttribute('data-src'),
+        p && p.id, p && p.className].join(' ').toLowerCase();
+      if (/(player|video|embed|stream|media|watch|movie|anime|hls)/.test(hint)) return f;
+    }
+    return null;
+  }
+
+  // Khi vào PiP, chỉ giữ video hoặc iframe trình phát; khi thoát thì khôi phục style cũ.
   function pipMode() {
-    addStyle('html.apk-pip,html.apk-pip body{background:#000!important}' +
+    addStyle('html.apk-pip,html.apk-pip body{background:#000!important;margin:0!important;width:100%!important;height:100%!important;overflow:hidden!important}' +
       'html.apk-pip body *{visibility:hidden!important}' +
-      'html.apk-pip video.apk-pip-v{visibility:visible!important}' +
+      'html.apk-pip video.apk-pip-v,html.apk-pip iframe.apk-pip-frame{visibility:visible!important}' +
+      'html.apk-pip iframe.apk-pip-frame{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;border:0!important;margin:0!important;z-index:2147483647!important;background:#000!important}' +
       'html.apk-pip #apk-adb,html.apk-pip #apk-pip,html.apk-pip [data-apk-mini]{display:none!important}');
-    var el = null, saved = null;
+    var el = null, saved = null, kind = '';
     window.__apkPip = function (on) {
       var root = document.documentElement;
       if (on) {
-        if (el) return;
+        if (el) return true;
         var vs = document.querySelectorAll('video'), v = null;
-        for (var i = 0; i < vs.length; i++) { if (!vs[i].paused && !vs[i].ended) { v = vs[i]; break; } }
-        if (!v) return;
-        el = v;
-        saved = v.getAttribute('style');
-        v.classList.add('apk-pip-v');
-        v.style.cssText = 'position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;z-index:2147483647!important;object-fit:contain!important;background:#000!important;border-radius:0!important;transform:none!important;box-shadow:none!important';
+        for (var i = 0; i < vs.length; i++) if (!vs[i].paused && !vs[i].ended) { v = vs[i]; break; }
+        var target = v || findEmbeddedPlayerFrame();
+        if (!target) return false;
+        el = target;
+        kind = v ? 'video' : 'frame';
+        saved = target.getAttribute('style');
+        if (kind === 'video') {
+          target.classList.add('apk-pip-v');
+          target.style.cssText = 'position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;z-index:2147483647!important;object-fit:contain!important;background:#000!important;border-radius:0!important;transform:none!important;box-shadow:none!important';
+        } else {
+          target.classList.add('apk-pip-frame');
+          target.style.cssText = 'position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;z-index:2147483647!important;background:#000!important';
+        }
         root.classList.add('apk-pip');
-      } else {
-        if (!el) return;
-        root.classList.remove('apk-pip');
-        el.classList.remove('apk-pip-v');
-        if (saved === null) el.removeAttribute('style'); else el.setAttribute('style', saved);
-        el = null; saved = null;
+        return true;
       }
+      if (!el) { root.classList.remove('apk-pip'); return true; }
+      root.classList.remove('apk-pip');
+      el.classList.remove(kind === 'video' ? 'apk-pip-v' : 'apk-pip-frame');
+      if (saved === null) el.removeAttribute('style'); else el.setAttribute('style', saved);
+      el = null; saved = null; kind = '';
+      return true;
     };
   }
-  // Nút "Cửa sổ nổi": chỉ hiện khi đang phát video, bấm để thu video thành cửa sổ nổi ngay (không cần bấm Home)
+
+  // Nút PiP nổi của APK: hiện với video đang phát hoặc iframe có dấu hiệu là trình phát.
   function pipButton() {
     if (!window.ApkNative || !ApkNative.enterPip) return;
-    var b = mk('button', 'position:fixed;left:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 16px);z-index:2147483600;background:rgba(0,0,0,.6);color:#fff;border:0;border-radius:99px;padding:8px 14px;font:600 13px sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer;display:none', 'Cửa sổ nổi');
+    try { if (ApkNative.isPipSupported && !ApkNative.isPipSupported()) return; } catch (e) { return; }
+    var b = mk('button', 'position:fixed;left:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 76px);z-index:2147483600;background:rgba(18,18,28,.88);color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:99px;padding:10px 15px;font:700 13px sans-serif;letter-spacing:.1px;box-shadow:0 3px 14px rgba(0,0,0,.4);cursor:pointer;display:none;touch-action:manipulation', '▣  Cửa sổ nổi');
     b.id = 'apk-pip';
-    b.onclick = function () { try { ApkNative.enterPip(); } catch (e) {} };
+    b.setAttribute('aria-label', 'Mở trình phát trong cửa sổ nổi');
+    b.onclick = function (e) { if (e) { e.preventDefault(); e.stopPropagation(); } try { ApkNative.enterPip(); } catch (err) {} };
     document.documentElement.appendChild(b);
-    window.__apkPipBtn = function (on) { b.style.display = on ? '' : 'none'; };
+    window.__apkPipBtn = function (on) { b.style.display = on ? 'block' : 'none'; };
   }
 
   function natives() {
     window.apkNotify = function (t, b) { try { if (window.ApkNative) ApkNative.showNotification(String(t), String(b)); } catch (e) {} };
     var syncMedia = function () {
       try {
-        var on = [].some.call(document.querySelectorAll('video,audio'), function (m) { return !m.paused && !m.ended; });
-        var vid = [].some.call(document.querySelectorAll('video'), function (m) { return !m.paused && !m.ended; });
+        var media = document.querySelectorAll('video,audio');
+        var on = [].some.call(media, function (m) { return !m.paused && !m.ended; });
+        var videos = document.querySelectorAll('video');
+        var vid = [].some.call(videos, function (m) { return !m.paused && !m.ended; });
+        var hasVideo = videos.length > 0;
+        var frame = !hasVideo ? !!findEmbeddedPlayerFrame() : false;
+        var canPip = hasVideo || frame;
         if (window.ApkNative) {
           ApkNative.keepAlive(!!on);
           if (ApkNative.setPipVideo) ApkNative.setPipVideo(!!vid);
-          if (window.__apkPipBtn) window.__apkPipBtn(!!vid);
+          if (ApkNative.setPipAvailable) ApkNative.setPipAvailable(canPip);
+          if (window.__apkPipBtn) window.__apkPipBtn(canPip);
         }
       } catch (e) {}
     };
-    ['play', 'playing', 'pause', 'ended', 'emptied'].forEach(function (ev) { document.addEventListener(ev, syncMedia, true); });
+    window.__apkSyncMedia = syncMedia;
+    ['play', 'playing', 'pause', 'ended', 'emptied', 'loadedmetadata', 'durationchange'].forEach(function (ev) { document.addEventListener(ev, syncMedia, true); });
     nativeWeb();
     nativeMedia();
     nativeClipboard();
@@ -616,6 +689,15 @@
     miniPlayer();
     pipMode();
     pipButton();
+    // Tránh bỏ lỡ sự kiện play đã xảy ra trước lúc runtime được tiêm; theo dõi player được tạo động.
+    syncMedia();
+    try {
+      var mediaObserverTimer = null;
+      new MutationObserver(function () {
+        clearTimeout(mediaObserverTimer);
+        mediaObserverTimer = setTimeout(syncMedia, 180);
+      }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'data-src', 'class', 'id', 'style'] });
+    } catch (e) {}
   }
   natives();
   splash().then(pinGate).then(function () {
