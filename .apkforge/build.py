@@ -1088,6 +1088,22 @@ public class MainActivity extends BridgeActivity {
             MainActivity.this.mPipVideo = on;
         }
 
+        // Nút "Cửa sổ nổi" trong trang: vào hình trong hình ngay, không cần bấm Home
+        @JavascriptInterface
+        public void enterPip() {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                public void run() {
+                    if (!MainActivity.this.mPipVideo || MainActivity.this.mCustomView != null || Build.VERSION.SDK_INT < 26) return;
+                    try {
+                        MainActivity.this.enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder()
+                            .setAspectRatio(new android.util.Rational(16, 9)).build());
+                    } catch (Exception e) {
+                        // máy không hỗ trợ thì thôi
+                    }
+                }
+            });
+        }
+
         @JavascriptInterface
         public void enableAdblock() {
             MainActivity.this.mAdblock = true;
