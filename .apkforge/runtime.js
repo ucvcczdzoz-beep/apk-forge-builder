@@ -298,6 +298,34 @@
     };
     document.documentElement.appendChild(b);
   }
+  // Ẩn liên kết và khung trỏ tới tên miền bị chặn. Banner cờ bạc thường là ảnh bọc trong liên kết tới trang cờ bạc
+  function adCosmetic() {
+    if (!window.ApkNative || !ApkNative.isAdHost || !ApkNative.adblockState) return;
+    var on = false;
+    try { on = ApkNative.adblockState() === 1; } catch (e) { return; }
+    if (!on) return;
+    var cache = Object.create(null);
+    var bad = function (u) {
+      var h = '';
+      try { h = new URL(u, location.href).hostname; } catch (e) { return false; }
+      if (!h || h === location.hostname) return false;
+      if (!(h in cache)) { try { cache[h] = !!ApkNative.isAdHost(h); } catch (e) { cache[h] = false; } }
+      return cache[h];
+    };
+    var sweep = function () {
+      document.querySelectorAll('a[href],iframe[src]').forEach(function (el) {
+        if (el.getAttribute('data-apk-ad')) return;
+        var u = el.tagName === 'A' ? el.getAttribute('href') : el.getAttribute('src');
+        if (u && bad(u)) { el.setAttribute('data-apk-ad', '1'); el.style.setProperty('display', 'none', 'important'); }
+      });
+    };
+    sweep();
+    var t = null;
+    try {
+      new MutationObserver(function () { clearTimeout(t); t = setTimeout(sweep, 250); })
+        .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src'] });
+    } catch (e) {}
+  }
   function natives() {
     window.apkNotify = function (t, b) { try { if (window.ApkNative) ApkNative.showNotification(String(t), String(b)); } catch (e) {} };
     var syncMedia = function () {
@@ -311,6 +339,7 @@
     nativeMedia();
     nativeClipboard();
     adBlockBtn();
+    adCosmetic();
   }
   natives();
   splash().then(pinGate).then(function () {
