@@ -298,12 +298,14 @@
     };
     document.documentElement.appendChild(b);
   }
-  // Ẩn liên kết và khung trỏ tới tên miền bị chặn. Banner cờ bạc thường là ảnh bọc trong liên kết tới trang cờ bạc
+  // Ẩn quảng cáo khi đã bật chặn: liên kết, khung hoặc ảnh trỏ tới tên miền bị chặn, hoặc có chữ cờ bạc
+  // (alt, tiêu đề, liên kết). Ẩn cả khối bọc quanh (kể cả nút đóng X nằm cạnh), không chỉ riêng liên kết
   function adCosmetic() {
     if (!window.ApkNative || !ApkNative.isAdHost || !ApkNative.adblockState) return;
     var on = false;
     try { on = ApkNative.adblockState() === 1; } catch (e) { return; }
     if (!on) return;
+    var GAMBLE = /nhà cái|nha cai|casino|baccarat|nổ hũ|\bno hu\b|bắn cá|\bban ca\b|đá gà|cá cược|cược|sòng bạc|i9\.top|bom88|bu88|go88|hobet|\b3bet\b/;
     var cache = Object.create(null);
     var bad = function (u) {
       var h = '';
@@ -312,26 +314,283 @@
       if (!(h in cache)) { try { cache[h] = !!ApkNative.isAdHost(h); } catch (e) { cache[h] = false; } }
       return cache[h];
     };
+    var hideBox = function (el) {
+      var box = (el.closest && el.closest('a')) || el;
+      for (var k = 0; k < 2; k++) {
+        var p = box.parentElement;
+        if (!p || p === document.body || p === document.documentElement) break;
+        if (p.querySelectorAll('a,iframe,video').length <= 1 && p.textContent.trim().length < 20) box = p; else break;
+      }
+      box.setAttribute('data-apk-ad', '1');
+      box.style.setProperty('display', 'none', 'important');
+    };
     var sweep = function () {
-      document.querySelectorAll('a[href],iframe[src]').forEach(function (el) {
-        if (el.getAttribute('data-apk-ad')) return;
-        var u = el.tagName === 'A' ? el.getAttribute('href') : el.getAttribute('src');
-        if (u && bad(u)) { el.setAttribute('data-apk-ad', '1'); el.style.setProperty('display', 'none', 'important'); }
+      document.querySelectorAll('a[href],iframe[src],img').forEach(function (el) {
+        if (el.closest && el.closest('[data-apk-ad]')) return;
+        var u = el.tagName === 'A' ? el.getAttribute('href') : (el.getAttribute('src') || el.getAttribute('href'));
+        var txt = [el.getAttribute('alt'), el.getAttribute('title'), el.getAttribute('aria-label'), u,
+          el.tagName === 'A' ? (el.textContent || '').slice(0, 200) : ''].join(' ').toLowerCase();
+        if ((u && bad(u)) || GAMBLE.test(txt)) hideBox(el);
       });
     };
     sweep();
     var t = null;
     try {
       new MutationObserver(function () { clearTimeout(t); t = setTimeout(sweep, 250); })
-        .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src'] });
+        .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src', 'alt', 'title'] });
     } catch (e) {}
+  }
+
+  // Cử chỉ trên trình phát video: chạm đúp bên trái/phải để lùi/tới 10 giây; giữ ngón tay để tua x2 (thả ra thì về tốc độ cũ)
+  function videoGestures() {
+    var SEEK = 10, HOLD = 350, DBL = 300, DIST = 60, MOVE = 12;
+    var tip = null, last = null, cur = null;
+    var showTip = function (v, text) {
+      if (!tip) {
+        tip = mk('div', 'position:fixed;z-index:2147483500;pointer-events:none;padding:8px 16px;border-radius:99px;background:rgba(0,0,0,.6);color:#fff;font:600 16px sans-serif;transform:translate(-50%,-50%);opacity:0;transition:opacity .2s');
+        document.documentElement.appendChild(tip);
+      }
+      var r = v.getBoundingClientRect();
+      tip.textContent = text;
+      tip.style.left = (r.left + r.width / 2) + 'px';
+      tip.style.top = (r.top + r.height / 2) + 'px';
+      tip.style.opacity = '1';
+      clearTimeout(tip._t);
+      tip._t = setTimeout(function () { tip.style.opacity = '0'; }, 700);
+    };
+    var videoAt = function (x, y) {
+      var vs = document.querySelectorAll('video');
+      for (var i = 0; i < vs.length; i++) {
+        var r = vs[i].getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return vs[i];
+      }
+      return null;
+    };
+    var seek = function (v, d) {
+      var max = isFinite(v.duration) ? v.duration : Infinity;
+      v.currentTime = Math.max(0, Math.min(max, (v.currentTime || 0) + d));
+    };
+    var endHold = function () {
+      if (!cur) return;
+      clearTimeout(cur.timer);
+      if (cur.held) cur.v.playbackRate = cur.rate;
+      cur = null;
+    };
+    document.addEventListener('pointerdown', function (e) {
+      if (e.target && e.target.closest && e.target.closest('button,a,input,select,textarea,[role="button"]')) { last = null; return; }
+      var v = videoAt(e.clientX, e.clientY);
+      if (!v) { last = null; return; }
+      var r = v.getBoundingClientRect();
+      var side = e.clientX < r.left + r.width / 2 ? -1 : 1;
+      var now = Date.now();
+      if (last && last.v === v && last.side === side && now - last.t < DBL &&
+          Math.abs(e.clientX - last.x) < DIST && Math.abs(e.clientY - last.y) < DIST) {
+        clearTimeout(last.timer);
+        last = null;
+        endHold();
+        seek(v, side * SEEK);
+        showTip(v, (side > 0 ? '+' : '-') + SEEK + 's');
+        return;
+      }
+      endHold();
+      var cand = { v: v, x: e.clientX, y: e.clientY, side: side, t: now, held: false, rate: v.playbackRate, timer: null };
+      cand.timer = setTimeout(function () {
+        if (cur !== cand) return;
+        cand.held = true;
+        cand.rate = v.playbackRate;
+        v.playbackRate = 2;
+        showTip(v, 'Tua x2');
+      }, HOLD);
+      cur = cand;
+      last = cand;
+    }, true);
+    var up = function () { endHold(); };
+    document.addEventListener('pointerup', up, true);
+    document.addEventListener('pointercancel', up, true);
+    document.addEventListener('pointermove', function (e) {
+      if (cur && !cur.held && (Math.abs(e.clientX - cur.x) > MOVE || Math.abs(e.clientY - cur.y) > MOVE)) {
+        clearTimeout(cur.timer);
+        cur = null;
+      }
+    }, true);
+  }
+
+  // Cửa sổ nổi (mini player): đang phát mà cuộn video đi khỏi màn hình thì video thu nhỏ thành cửa sổ nổi ở góc.
+  // Video không bị chuyển sang chỗ khác trong DOM (chuyển chỗ sẽ dừng phát), chỉ đổi kiểu hiển thị và để lại khối giữ chỗ.
+  function miniPlayer() {
+    if (!('IntersectionObserver' in window)) return;
+    var W = 200, states = new Map(), scanT = null;
+    var clamp = function (x, a, b) { return Math.max(a, Math.min(b, x)); };
+    var place = function (s) {
+      s.v.style.setProperty('left', s.x + 'px', 'important');
+      s.v.style.setProperty('top', s.y + 'px', 'important');
+      if (s.ov) { s.ov.style.left = s.x + 'px'; s.ov.style.top = s.y + 'px'; }
+    };
+    var syncBtn = function (s) { if (s.pp) s.pp.textContent = s.v.paused ? '▶' : '❚❚'; };
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        var s = null;
+        states.forEach(function (st) { if (st.v === en.target || st.ph === en.target) s = st; });
+        if (!s) return;
+        if (en.target === s.v && en.isIntersecting) s.seen = true;
+        if (!s.mini && en.target === s.v && !en.isIntersecting && s.seen && !s.v.paused && !s.v.ended && Date.now() > s.cool) enterMini(s);
+        else if (s.mini && en.target === s.ph && en.isIntersecting && en.intersectionRatio >= 0.5) exitMini(s);
+      });
+    }, { threshold: [0, 0.5] });
+
+    var stateOf = function (v) {
+      var s = states.get(v);
+      if (s) return s;
+      s = { v: v, mini: false, seen: false, ph: null, ov: null, pp: null, orig: '', x: 0, y: 0, w: W, h: 112, cool: 0 };
+      states.set(v, s);
+      v.addEventListener('ended', function () { if (s.mini) exitMini(s); });
+      v.addEventListener('play', function () { syncBtn(s); });
+      v.addEventListener('pause', function () { syncBtn(s); });
+      io.observe(v);
+      return s;
+    };
+
+    var enterMini = function (s) {
+      var v = s.v, r = v.getBoundingClientRect();
+      if (!v.parentNode || !(r.width > 0)) return;
+      s.mini = true;
+      s.orig = v.getAttribute('style') || '';
+      s.w = W;
+      s.h = Math.round(W * r.height / r.width) || 112;
+      s.x = Math.max(8, window.innerWidth - W - 12);
+      s.y = Math.max(8, window.innerHeight - s.h - 90);
+      var ph = document.createElement('div');
+      ph.style.cssText = 'display:block;width:' + r.width + 'px;height:' + r.height + 'px';
+      v.parentNode.insertBefore(ph, v);
+      s.ph = ph;
+      v.style.cssText = (s.orig ? s.orig + ';' : '') + 'position:fixed !important;width:' + s.w + 'px !important;height:' + s.h +
+        'px !important;z-index:2147483400 !important;margin:0 !important;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.45);background:#000;object-fit:contain;pointer-events:none';
+      place(s);
+
+      var ov = document.createElement('div');
+      ov.setAttribute('data-apk-mini', '1');
+      ov.style.cssText = 'position:fixed;z-index:2147483401;width:' + s.w + 'px;height:' + s.h + 'px;border-radius:12px;touch-action:none;cursor:move';
+      var bar = document.createElement('div');
+      bar.style.cssText = 'position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:space-between;align-items:center;gap:4px;padding:4px 6px;background:linear-gradient(transparent,rgba(0,0,0,.6));border-radius:0 0 12px 12px';
+      var mkb = function (label, fn) {
+        var b = document.createElement('button');
+        b.textContent = label;
+        b.style.cssText = 'width:30px;height:30px;border:0;border-radius:99px;background:rgba(0,0,0,.55);color:#fff;font:700 14px sans-serif;padding:0;cursor:pointer';
+        b.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+        b.addEventListener('click', function (e) { e.stopPropagation(); fn(); });
+        return b;
+      };
+      var pp = mkb('▶', function () {
+        if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } else v.pause();
+      });
+      var ex = mkb('⤢', function () { expand(s); });
+      var cl = mkb('✕', function () { v.pause(); exitMini(s); });
+      bar.appendChild(pp); bar.appendChild(ex); bar.appendChild(cl);
+      ov.appendChild(bar);
+      s.ov = ov; s.pp = pp;
+      document.documentElement.appendChild(ov);
+      syncBtn(s);
+
+      // kéo để di chuyển; chạm (không kéo) để phát/tạm dừng
+      var g = null;
+      ov.addEventListener('pointerdown', function (e) {
+        g = { x: e.clientX, y: e.clientY, sx: s.x, sy: s.y, moved: false };
+        try { ov.setPointerCapture(e.pointerId); } catch (err) {}
+      });
+      ov.addEventListener('pointermove', function (e) {
+        if (!g) return;
+        if (Math.abs(e.clientX - g.x) > 6 || Math.abs(e.clientY - g.y) > 6) g.moved = true;
+        if (!g.moved) return;
+        s.x = clamp(g.sx + e.clientX - g.x, 0, window.innerWidth - s.w);
+        s.y = clamp(g.sy + e.clientY - g.y, 0, window.innerHeight - s.h);
+        place(s);
+      });
+      ov.addEventListener('pointerup', function () {
+        if (g && !g.moved) {
+          if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } else v.pause();
+        }
+        g = null;
+      });
+      ov.addEventListener('pointercancel', function () { g = null; });
+
+      io.unobserve(v);
+      io.observe(ph);
+    };
+
+    var exitMini = function (s) {
+      if (!s.mini) return;
+      s.mini = false;
+      if (s.ov) s.ov.remove();
+      s.ov = null; s.pp = null;
+      if (s.ph) { try { io.unobserve(s.ph); } catch (e) {} s.ph.remove(); }
+      s.ph = null;
+      if (s.orig) s.v.setAttribute('style', s.orig); else s.v.removeAttribute('style');
+      io.observe(s.v);
+      s.cool = Date.now() + 1500;
+    };
+
+    var expand = function (s) {
+      if (s.ph && s.ph.scrollIntoView) s.ph.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      exitMini(s);
+    };
+
+    var scan = function () {
+      document.querySelectorAll('video').forEach(stateOf);
+      states.forEach(function (s) {
+        if (!document.contains(s.v)) {
+          if (s.ov) s.ov.remove();
+          if (s.ph) s.ph.remove();
+          try { io.unobserve(s.v); } catch (e) {}
+          states.delete(s.v);
+        }
+      });
+    };
+    scan();
+    try {
+      new MutationObserver(function () { clearTimeout(scanT); scanT = setTimeout(scan, 300); })
+        .observe(document.documentElement, { childList: true, subtree: true });
+    } catch (e) {}
+  }
+
+  // Hình trong hình: khi bấm Home lúc đang phát video, Java gọi window.__apkPip(true).
+  // Video được phóng kín khung để cửa sổ PiP chỉ thấy video; hết PiP thì trả lại như cũ
+  function pipMode() {
+    addStyle('html.apk-pip,html.apk-pip body{background:#000!important}' +
+      'html.apk-pip body *{visibility:hidden!important}' +
+      'html.apk-pip video.apk-pip-v{visibility:visible!important}' +
+      'html.apk-pip #apk-adb,html.apk-pip [data-apk-mini]{display:none!important}');
+    var el = null, saved = null;
+    window.__apkPip = function (on) {
+      var root = document.documentElement;
+      if (on) {
+        if (el) return;
+        var vs = document.querySelectorAll('video'), v = null;
+        for (var i = 0; i < vs.length; i++) { if (!vs[i].paused && !vs[i].ended) { v = vs[i]; break; } }
+        if (!v) return;
+        el = v;
+        saved = v.getAttribute('style');
+        v.classList.add('apk-pip-v');
+        v.style.cssText = 'position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;z-index:2147483647!important;object-fit:contain!important;background:#000!important;border-radius:0!important;transform:none!important;box-shadow:none!important';
+        root.classList.add('apk-pip');
+      } else {
+        if (!el) return;
+        root.classList.remove('apk-pip');
+        el.classList.remove('apk-pip-v');
+        if (saved === null) el.removeAttribute('style'); else el.setAttribute('style', saved);
+        el = null; saved = null;
+      }
+    };
   }
   function natives() {
     window.apkNotify = function (t, b) { try { if (window.ApkNative) ApkNative.showNotification(String(t), String(b)); } catch (e) {} };
     var syncMedia = function () {
       try {
         var on = [].some.call(document.querySelectorAll('video,audio'), function (m) { return !m.paused && !m.ended; });
-        if (window.ApkNative) ApkNative.keepAlive(!!on);
+        var vid = [].some.call(document.querySelectorAll('video'), function (m) { return !m.paused && !m.ended; });
+        if (window.ApkNative) {
+          ApkNative.keepAlive(!!on);
+          if (ApkNative.setPipVideo) ApkNative.setPipVideo(!!vid);
+        }
       } catch (e) {}
     };
     ['play', 'playing', 'pause', 'ended', 'emptied'].forEach(function (ev) { document.addEventListener(ev, syncMedia, true); });
@@ -340,6 +599,9 @@
     nativeClipboard();
     adBlockBtn();
     adCosmetic();
+    videoGestures();
+    miniPlayer();
+    pipMode();
   }
   natives();
   splash().then(pinGate).then(function () {
