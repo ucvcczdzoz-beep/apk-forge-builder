@@ -314,9 +314,10 @@
       if (!(h in cache)) { try { cache[h] = !!ApkNative.isAdHost(h); } catch (e) { cache[h] = false; } }
       return cache[h];
     };
-    var hideBox = function (el) {
-      var box = (el.closest && el.closest('a')) || el;
-      for (var k = 0; k < 2; k++) {
+    var hideBox = function (el, exact) {
+      var box = (exact ? el : ((el.closest && el.closest('a')) || el));
+      // Với lớp quảng cáo xác định trong DOM, chỉ ẩn đúng node để không che mất trình phát cha.
+      if (!exact) for (var k = 0; k < 2; k++) {
         var p = box.parentElement;
         if (!p || p === document.body || p === document.documentElement) break;
         if (p.querySelectorAll('a,iframe,video').length <= 1 && p.textContent.trim().length < 20) box = p; else break;
@@ -324,20 +325,41 @@
       box.setAttribute('data-apk-ad', '1');
       box.style.setProperty('display', 'none', 'important');
     };
+    var blockedUrl = function (u) { return !!u && bad(u); };
+    // Chặn pop-up/pop-under khi đích đến đã có trong danh sách quảng cáo.
+    try {
+      var originalOpen = window.open;
+      window.open = function (url) {
+        if (blockedUrl(url)) return null;
+        return originalOpen.apply(window, arguments);
+      };
+    } catch (e) {}
+    document.addEventListener('click', function (ev) {
+      var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+      if (a && blockedUrl(a.href)) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+      }
+    }, true);
+    var adSelectors = 'ins.adsbygoogle,.adsbygoogle,.ad-container,.ad-banner,.advertisement,.advertising,[data-ad-slot],[data-google-query-id],.google-auto-placed,#google_ads_iframe,.jw-ad,.jw-ad-display-container';
     var sweep = function () {
-      document.querySelectorAll('a[href],iframe[src],img').forEach(function (el) {
+      document.querySelectorAll('a[href],iframe[src],img,script[src],' + adSelectors).forEach(function (el) {
         if (el.closest && el.closest('[data-apk-ad]')) return;
         var u = el.tagName === 'A' ? el.getAttribute('href') : (el.getAttribute('src') || el.getAttribute('href'));
         var txt = [el.getAttribute('alt'), el.getAttribute('title'), el.getAttribute('aria-label'), u,
           el.tagName === 'A' ? (el.textContent || '').slice(0, 200) : ''].join(' ').toLowerCase();
-        if ((u && bad(u)) || GAMBLE.test(txt)) hideBox(el);
+        var knownAdNode = el.matches && el.matches(adSelectors);
+        if (knownAdNode) hideBox(el, true);
+        else if ((u && blockedUrl(u)) || GAMBLE.test(txt)) hideBox(el, false);
       });
     };
     sweep();
+    // Quét lại sau khi danh sách native được nạp và quảng cáo tải bất đồng bộ.
+    [450, 1200, 2800].forEach(function (ms) { setTimeout(sweep, ms); });
     var t = null;
     try {
-      new MutationObserver(function () { clearTimeout(t); t = setTimeout(sweep, 250); })
-        .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src', 'alt', 'title'] });
+      new MutationObserver(function () { clearTimeout(t); t = setTimeout(sweep, 90); })
+        .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src', 'alt', 'title', 'class', 'id'] });
     } catch (e) {}
   }
 
@@ -452,10 +474,19 @@
           }
         } catch (e) {}
       };
+      // Ưu tiên JW Player API khi player được nhúng trực tiếp và công khai API ở trang hiện tại.
+      try {
+        var jwSeek = typeof window.jwplayer === 'function' ? window.jwplayer() : null;
+        if (jwSeek && typeof jwSeek.getPosition === 'function' && typeof jwSeek.seek === 'function') {
+          var pos = Number(jwSeek.getPosition());
+          if (isFinite(pos)) { jwSeek.seek(Math.max(0, pos + amount)); return true; }
+        }
+      } catch (e) {}
       scan(document, 0);
       return chosen ? seek(chosen, amount) : false;
     };
     var fullscreenRateVideo = null, fullscreenOriginalRate = 1;
+    var fullscreenRateJw = null, fullscreenOriginalJwRate = 1;
     window.__apkSetActiveVideoRate = function (rate) {
       var requested = Number(rate) || 1, chosen = null;
       var scanRate = function (doc, depth) {
@@ -474,18 +505,33 @@
         } catch (e) {}
       };
       if (requested > 1) {
+        // JW Player 8 có API riêng để đổi tốc độ; dùng trước khi thử HTMLMediaElement.
+        try {
+          var jw = typeof window.jwplayer === 'function' ? window.jwplayer() : null;
+          if (jw && typeof jw.setPlaybackRate === 'function') {
+            fullscreenOriginalJwRate = (typeof jw.getPlaybackRate === 'function' && Number(jw.getPlaybackRate()) > 0)
+              ? Number(jw.getPlaybackRate()) : 1;
+            jw.setPlaybackRate(requested);
+            fullscreenRateJw = jw;
+            return true;
+          }
+        } catch (e) { fullscreenRateJw = null; }
         scanRate(document, 0);
         if (!chosen) return false;
         fullscreenRateVideo = chosen;
         fullscreenOriginalRate = Number(chosen.playbackRate) || 1;
         try { chosen.playbackRate = requested; return true; } catch (e) { return false; }
       }
-      if (fullscreenRateVideo) {
-        try { fullscreenRateVideo.playbackRate = fullscreenOriginalRate; } catch (e) {}
-        fullscreenRateVideo = null;
-        return true;
+      var restored = false;
+      if (fullscreenRateJw) {
+        try { fullscreenRateJw.setPlaybackRate(fullscreenOriginalJwRate); restored = true; } catch (e) {}
+        fullscreenRateJw = null;
       }
-      return false;
+      if (fullscreenRateVideo) {
+        try { fullscreenRateVideo.playbackRate = fullscreenOriginalRate; restored = true; } catch (e) {}
+        fullscreenRateVideo = null;
+      }
+      return restored;
     };
   }
 
