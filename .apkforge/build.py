@@ -201,9 +201,21 @@ if 'camera' in cfg.get('permissions', []):
 lines.append('    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n')
 mf = A / 'app' / 'src' / 'main' / 'AndroidManifest.xml'
 s = mf.read_text()
+for _p in ('INTERNET', 'ACCESS_NETWORK_STATE'):
+    if 'android.permission.' + _p + '"' not in s:
+        lines.append('    <uses-permission android:name="android.permission.%s" />\n' % _p)
 s = s.replace('</manifest>', ''.join(lines) + '</manifest>')
 ori = {'portrait': 'portrait', 'landscape': 'landscape', 'auto': 'unspecified'}.get(cfg.get('orientation', 'auto'), 'unspecified')
-s = s.replace('<activity', '<activity android:screenOrientation="%s"' % ori, 1)
+m_act = re.search(r'<activity\b[^>]*>', s)
+tag_act = m_act.group(0)
+if 'android:configChanges="' in tag_act:
+    tag2 = re.sub(r'android:configChanges="([^"]*)"',
+                  lambda x: 'android:configChanges="%s"' % '|'.join(sorted(set(x.group(1).split('|')) | set(['orientation', 'screenSize', 'smallestScreenSize', 'screenLayout']))),
+                  tag_act, 1)
+else:
+    tag2 = tag_act.replace('<activity', '<activity android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"', 1)
+tag2 = tag2.replace('<activity', '<activity android:screenOrientation="%s" android:supportsPictureInPicture="true"' % ori, 1)
+s = s.replace(tag_act, tag2, 1)
 mf.write_text(s)
 
 # ---------- 6. Fullscreen ----------
@@ -288,7 +300,7 @@ public class MainActivity extends BridgeActivity {
         getBridge().getWebView().addJavascriptInterface(new NativeBridge(), "ApkNative");
         // Chặn quảng cáo: đọc trạng thái đã bật (nút chỉ hiện một lần), nạp danh sách tên miền ở nền
         mAdblock = getSharedPreferences(ADB_PREFS, Context.MODE_PRIVATE).getBoolean(ADB_KEY, false);
-        new Thread(new Runnable() { public void run() { loadAdHosts(); } }).start();
+        new Thread(new Runnable() { public void run() { loadAdHosts(); refreshAdHosts(); } }).start();
         // Nút Quay lại: trang tự đóng màn hình con nếu có (window.__apkBack() trả về true),
         // còn không thì lùi trong lịch sử WebView, và chỉ thoát app khi đã hết lịch sử
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -634,12 +646,40 @@ public class MainActivity extends BridgeActivity {
     volatile boolean mAdblock = false;
     volatile AdStore mAdStore = null;
 
-    // Nạp danh sách tên miền (đã sắp xếp, mỗi dòng một tên miền) từ www/__apk/adblock.txt
+    // Nạp danh sách: ưu tiên bản đã tải về, chưa có thì dùng danh sách đóng gói lúc build
     void loadAdHosts() {
-        try (java.io.InputStream in = getAssets().open("public/__apk/adblock.txt")) {
-            mAdStore = AdStore.load(in);
+        try {
+            long[] a = AdUpdater.loadSaved(getFilesDir());
+            if (a == null) {
+                try (java.io.InputStream in = getAssets().open("public/__apk/adblock.txt")) {
+                    a = AdUpdater.parse(in, 0);
+                }
+            }
+            if (a != null && a.length > 0) mAdStore = new AdStore(a);
         } catch (Exception e) {
             // không có danh sách thì không chặn, app vẫn chạy bình thường
+        }
+    }
+
+    // Tải lại danh sách mỗi lần mở app: chỉ khi đang bật chặn và có Wi-Fi
+    void refreshAdHosts() {
+        try {
+            if (!mAdblock) return;
+            long[] a = AdUpdater.refresh(getFilesDir(), isWifi(), AdUpdater.URLS);
+            if (a != null) mAdStore = new AdStore(a);
+        } catch (Throwable t) {
+            // lỗi thì giữ danh sách đang dùng
+        }
+    }
+
+    boolean isWifi() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            android.net.NetworkCapabilities c = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            return c != null && (c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                || c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -649,70 +689,214 @@ public class MainActivity extends BridgeActivity {
         if (!mAdblock || st == null || host == null || host.isEmpty()) return false;
         String h = host.toLowerCase(java.util.Locale.ROOT);
         while (true) {
-            byte[] k = h.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            if (st.has(k)) return true;
+            if (st.has(h)) return true;
             int dot = h.indexOf('.');
             if (dot < 0) return false;
             h = h.substring(dot + 1);
         }
     }
 
-    // Kho tên miền: một mảng byte đã sắp xếp, tìm bằng nhị phân. Khoảng 800.000 tên miền, tốn vài chục MB
+    // Kho tên miền: mảng số băm 64-bit đã sắp xếp, tìm bằng nhị phân (khoảng 840.000 tên miền tốn khoảng 7 MB)
     static final class AdStore {
-        private final byte[] buf;
-        private final int[] start;
-        private final int[] end;
-        private final int n;
+        private final long[] h;
 
-        private AdStore(byte[] buf, int[] start, int[] end, int n) {
-            this.buf = buf;
-            this.start = start;
-            this.end = end;
-            this.n = n;
-        }
+        AdStore(long[] sorted) { this.h = sorted; }
 
-        static AdStore load(java.io.InputStream in) throws java.io.IOException {
-            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(1 << 20);
-            byte[] tmp = new byte[65536];
-            int r;
-            while ((r = in.read(tmp)) != -1) bo.write(tmp, 0, r);
-            byte[] buf = bo.toByteArray();
-            int lines = 1;
-            for (byte x : buf) if (x == '\n') lines++;
-            int[] st = new int[lines];
-            int[] en = new int[lines];
-            int n = 0, s = 0;
-            for (int i = 0; i <= buf.length; i++) {
-                if (i == buf.length || buf[i] == '\n') {
-                    if (i > s) { st[n] = s; en[n] = i; n++; }
-                    s = i + 1;
-                }
-            }
-            return new AdStore(buf, st, en, n);
-        }
-
-        boolean has(byte[] k) {
-            int lo = 0, hi = n - 1;
+        boolean has(String d) {
+            long k = hash(d);
+            int lo = 0, hi = h.length - 1;
             while (lo <= hi) {
                 int mid = (lo + hi) >>> 1;
-                int c = cmp(mid, k);
-                if (c == 0) return true;
-                if (c < 0) lo = mid + 1; else hi = mid - 1;
+                if (h[mid] < k) lo = mid + 1;
+                else if (h[mid] > k) hi = mid - 1;
+                else return true;
             }
             return false;
         }
 
-        private int cmp(int i, byte[] k) {
-            int p = start[i], e = end[i], q = 0;
-            while (p < e && q < k.length) {
-                int x = buf[p] & 0xff, y = k[q] & 0xff;
-                if (x != y) return x - y;
-                p++;
-                q++;
+        // FNV-1a 64 bit trên byte UTF-8 của tên miền (đã viết thường)
+        static long hash(String d) {
+            long x = 0xcbf29ce484222325L;
+            byte[] b = d.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            for (byte c : b) { x ^= (c & 0xff); x *= 0x100000001b3L; }
+            return x;
+        }
+    }
+
+    // Đọc, lưu và tải lại các nguồn danh sách. Không dùng API Android nên có thể kiểm tra riêng
+    static final class AdUpdater {
+        static final String[] URLS = {
+            "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling/hosts",
+            "https://raw.githubusercontent.com/bigdargon/hostsVN/master/hosts",
+            "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling.txt"
+        };
+        static final int[] KINDS = {1, 1, 2};   // 1 = dạng hosts (0.0.0.0 tên-miền), 2 = dạng wildcard (*.tên-miền)
+        static final long GAP_MS = 0L;   // 0 = tải lại mỗi lần mở app (đặt số mili-giây nếu muốn giới hạn, ví dụ 6 giờ = 6L * 60 * 60 * 1000)
+        static final int MIN_SRC = 1000, MIN_TOTAL = 100000;
+
+        static boolean skip(String d) {
+            return d.equals("localhost") || d.equals("localhost.localdomain") || d.equals("local")
+                || d.equals("broadcasthost") || d.equals("0.0.0.0") || d.startsWith("ip6-");
+        }
+
+        // kind 0: mỗi dòng một tên miền; 1: dạng hosts; 2: dạng wildcard
+        static String domainOf(String raw, int kind) {
+            int c = raw.indexOf('#');
+            String line = (c >= 0 ? raw.substring(0, c) : raw).trim().toLowerCase(java.util.Locale.ROOT);
+            if (line.isEmpty()) return null;
+            String d;
+            if (kind == 1) {
+                String[] t = line.split("\\s+");
+                if (t.length < 2 || !(t[0].equals("0.0.0.0") || t[0].equals("127.0.0.1"))) return null;
+                d = t[1];
+            } else if (kind == 2) {
+                d = line.startsWith("*.") ? line.substring(2) : line;
+            } else {
+                d = line;
             }
-            if (p < e) return 1;
-            if (q < k.length) return -1;
-            return 0;
+            if (d.indexOf('.') < 0 || d.indexOf(' ') >= 0 || skip(d)) return null;
+            return d;
+        }
+
+        static long[] parse(java.io.InputStream in, int kind) throws java.io.IOException {
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8), 1 << 16);
+            long[] a = new long[1 << 16];
+            int n = 0;
+            String line;
+            while ((line = br.readLine()) != null) {
+                String d = domainOf(line, kind);
+                if (d == null) continue;
+                if (n == a.length) a = java.util.Arrays.copyOf(a, n * 2);
+                a[n++] = AdStore.hash(d);
+            }
+            return sortDedupe(a, n);
+        }
+
+        static long[] sortDedupe(long[] a, int n) {
+            java.util.Arrays.sort(a, 0, n);
+            int m = 0;
+            for (int i = 0; i < n; i++) if (m == 0 || a[i] != a[m - 1]) a[m++] = a[i];
+            return java.util.Arrays.copyOf(a, m);
+        }
+
+        static long[] merge(long[][] parts) {
+            int n = 0;
+            for (long[] p : parts) n += p.length;
+            long[] a = new long[n];
+            int k = 0;
+            for (long[] p : parts) { System.arraycopy(p, 0, a, k, p.length); k += p.length; }
+            return sortDedupe(a, n);
+        }
+
+        static long[] readBin(java.io.File f) {
+            if (!f.exists()) return null;
+            try (java.io.DataInputStream in = new java.io.DataInputStream(
+                    new java.io.BufferedInputStream(new java.io.FileInputStream(f), 1 << 16))) {
+                int n = in.readInt();
+                if (n < 0) return null;
+                long[] a = new long[n];
+                for (int i = 0; i < n; i++) a[i] = in.readLong();
+                return a;
+            } catch (java.io.IOException e) {
+                return null;
+            }
+        }
+
+        static void writeBin(java.io.File f, long[] a) throws java.io.IOException {
+            java.io.File tmp = new java.io.File(f.getPath() + ".tmp");
+            try (java.io.DataOutputStream out = new java.io.DataOutputStream(
+                    new java.io.BufferedOutputStream(new java.io.FileOutputStream(tmp), 1 << 16))) {
+                out.writeInt(a.length);
+                for (long x : a) out.writeLong(x);
+            }
+            if (f.exists()) f.delete();
+            if (!tmp.renameTo(f)) throw new java.io.IOException("khong doi ten duoc tep");
+        }
+
+        static java.util.Properties props(java.io.File dir) {
+            java.util.Properties p = new java.util.Properties();
+            java.io.File f = new java.io.File(dir, "ads.props");
+            if (f.exists()) {
+                try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                    p.load(in);
+                } catch (java.io.IOException e) {
+                }
+            }
+            return p;
+        }
+
+        static void saveProps(java.io.File dir, java.util.Properties p) {
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(dir, "ads.props"))) {
+                p.store(out, null);
+            } catch (java.io.IOException e) {
+            }
+        }
+
+        // Danh sách đã tải về trước đó; null nếu chưa tải lần nào
+        static long[] loadSaved(java.io.File dir) {
+            long[][] parts = new long[URLS.length][];
+            int k = 0;
+            for (int i = 0; i < URLS.length; i++) {
+                long[] p = readBin(new java.io.File(dir, "ads" + i + ".bin"));
+                if (p != null) parts[k++] = p;
+            }
+            if (k == 0) return null;
+            return merge(java.util.Arrays.copyOf(parts, k));
+        }
+
+        // Kiểm tra và tải lại khi cần. Trả về danh sách mới nếu có thay đổi, còn không thì null.
+        // Dùng ETag để hỏi máy chủ: không đổi thì nhận 304 và không tải lại dữ liệu.
+        static long[] refresh(java.io.File dir, boolean wifiOk, String[] urls) {
+            if (!wifiOk) return null;
+            java.util.Properties pr = props(dir);
+            long last = 0;
+            try { last = Long.parseLong(pr.getProperty("last", "0")); } catch (NumberFormatException e) { }
+            long now = System.currentTimeMillis();
+            if (GAP_MS > 0 && now - last < GAP_MS) return null;
+            boolean changed = false;
+            long[][] parts = new long[urls.length][];
+            for (int i = 0; i < urls.length; i++) {
+                java.io.File bin = new java.io.File(dir, "ads" + i + ".bin");
+                java.net.HttpURLConnection c = null;
+                try {
+                    c = (java.net.HttpURLConnection) new java.net.URL(urls[i]).openConnection();
+                    c.setConnectTimeout(15000);
+                    c.setReadTimeout(60000);
+                    c.setRequestProperty("User-Agent", "apkforge");
+                    String et = pr.getProperty("etag" + i);
+                    if (et != null && bin.exists()) c.setRequestProperty("If-None-Match", et);
+                    int code = c.getResponseCode();
+                    if (code == 200) {
+                        long[] a;
+                        try (java.io.InputStream in = c.getInputStream()) {
+                            a = parse(in, KINDS[i]);
+                        }
+                        if (a.length < MIN_SRC) throw new java.io.IOException("nguon qua it tên miền");
+                        writeBin(bin, a);
+                        String tag = c.getHeaderField("ETag");
+                        if (tag != null) pr.setProperty("etag" + i, tag); else pr.remove("etag" + i);
+                        parts[i] = a;
+                        changed = true;
+                    } else if (code == 304) {
+                        parts[i] = readBin(bin);
+                    } else {
+                        throw new java.io.IOException("HTTP " + code);
+                    }
+                } catch (Exception e) {
+                    parts[i] = readBin(bin);   // lỗi mạng: dùng bản đã lưu nếu có
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }
+            boolean complete = true;
+            for (long[] p : parts) if (p == null) complete = false;
+            if (!complete) { saveProps(dir, pr); return null; }   // thiếu nguồn nào thì không áp dụng, lần sau thử lại
+            pr.setProperty("last", String.valueOf(now));
+            saveProps(dir, pr);
+            if (!changed) return null;
+            long[] merged = merge(parts);
+            return merged.length < MIN_TOTAL ? null : merged;
         }
     }
 
@@ -840,10 +1024,38 @@ public class MainActivity extends BridgeActivity {
         if (cb != null) cb.onCustomViewHidden();
     }
 
+    // ---------- Hình trong hình (PiP) ----------
+    volatile boolean mPipVideo = false;   // trang đang phát video (runtime báo qua ApkNative.setPipVideo)
+
+    // Bấm Home khi đang phát video thì vào chế độ hình trong hình
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (!mPipVideo || mCustomView != null || Build.VERSION.SDK_INT < 26) return;
+        try {
+            enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(new android.util.Rational(16, 9)).build());
+        } catch (Exception e) {
+            // máy hoặc cấu hình không hỗ trợ PiP thì thôi
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, android.content.res.Configuration cfg) {
+        super.onPictureInPictureModeChanged(inPip, cfg);
+        try {
+            android.webkit.WebView wv = getBridge().getWebView();
+            if (inPip) wv.onResume();   // giữ video chạy khi cửa sổ đã thu nhỏ
+            wv.evaluateJavascript("window.__apkPip && window.__apkPip(" + inPip + ")", null);
+        } catch (Exception e) {
+        }
+    }
+
     @Override
     public void onPause() {
         super.onPause();
-        if (BG) {
+        // Đang ở hình trong hình thì vẫn giữ WebView chạy để video không dừng
+        if (BG || (Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode())) {
             WebView wv = getBridge().getWebView();
             wv.onResume();
             wv.resumeTimers();
@@ -869,6 +1081,11 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public boolean isAdHost(String host) {
             return MainActivity.this.isAdHost(host);
+        }
+
+        @JavascriptInterface
+        public void setPipVideo(boolean on) {
+            MainActivity.this.mPipVideo = on;
         }
 
         @JavascriptInterface
