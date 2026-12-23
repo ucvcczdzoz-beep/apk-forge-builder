@@ -310,7 +310,7 @@
     var on = false;
     try { on = ApkNative.adblockState() === 1; } catch (e) { return; }
     if (!on) return;
-    var GAMBLE = /nhà cái|nha cai|casino|baccarat|nổ hũ|\bno hu\b|bắn cá|\bban ca\b|đá gà|cá cược|cược|sòng bạc|i9\.top|bom88|bu88|go88|hobet|hdbet|789bet|8xbet|fb88|\b3bet\b|nạp rút|rút tiền|lô đề|đánh đề|cá độ|tài xỉu|đánh bạc|xổ số|siêu tốc/;
+    var GAMBLE = /nhà cái|nha cai|casino|baccarat|nổ hũ|\bno hu\b|bắn cá|\bban ca\b|đá gà|cá cược|cược|sòng bạc|i9\.top|bom88|bu88|go88|hobet|hdbet|789bet|8xbet|fb88|\b3bet\b|nạp rút|rút tiền|lô đề|đánh đề|cá độ|tài xỉu|đánh bạc|xổ số|siêu tốc|\bfly88|\bshbet|\bsh88|\bok9|\bhi88|\bqq88|\bxx8|\bu888|\bad88|\bvn88|\bkubet|\bok88|\bbk8|\bmb66|\b88bet/;
     var cache = Object.create(null);
     var bad = function (u) {
       var h = '';
@@ -325,7 +325,8 @@
       if (!exact) for (var k = 0; k < 2; k++) {
         var p = box.parentElement;
         if (!p || p === document.body || p === document.documentElement) break;
-        if (p.querySelectorAll('a,iframe,video').length <= 1 && p.textContent.trim().length < 20) box = p; else break;
+        var fixedP = getComputedStyle(p).position === 'fixed' || getComputedStyle(p).position === 'sticky';
+        if (!fixedP && p.querySelectorAll('a,button,input,select,textarea,iframe,video').length <= 1 && p.textContent.trim().length < 20) box = p; else break;
       }
       box.setAttribute('data-apk-ad', '1');
       box.style.setProperty('display', 'none', 'important');
@@ -339,6 +340,39 @@
       return !!h && h !== host0 && h.slice(-host0.length - 1) !== '.' + host0 && host0.slice(-h.length - 1) !== '.' + h;
     };
     var userActive = function () { return !!(navigator.userActivation && navigator.userActivation.isActive); };
+    // Banner ngang (rộng gấp ≥3 lần cao, đủ lớn): thường là dải quảng cáo; ảnh bìa phim (dọc hoặc 16:9) không đạt
+    var wideBanner = function (img) {
+      var r = img.getBoundingClientRect();
+      return r.width >= 150 && r.height > 0 && r.width / r.height >= 3;
+    };
+    // Khối cố định ngoài cùng chứa phần tử; bỏ qua khối có trình phát hoặc ô nhập
+    var fixedRoot = function (el) {
+      var root = null;
+      for (var p = el; p && p !== document.documentElement; p = p.parentElement) {
+        if (getComputedStyle(p).position === 'fixed') root = p;
+      }
+      return root && root !== document.body ? root : null;
+    };
+    // Pop-up: khối cố định đủ lớn (phủ gần hết chiều ngang và ít nhất 1/4 chiều cao).
+    // Thanh đầu/đáy trang cố định thấp hơn nhiều nên không bị nhầm.
+    var popupRoot = function (el) {
+      var root = fixedRoot(el);
+      if (!root || root.querySelector('video,input,textarea,select')) return null;
+      var r = root.getBoundingClientRect();
+      return r.width >= innerWidth * 0.6 && r.height >= innerHeight * 0.25 ? root : null;
+    };
+    // Đóng pop-up: ẩn khối đó, ẩn lớp nền mờ phủ màn hình (không có liên kết), mở lại cuộn nếu trang đã khóa cuộn
+    var closePopup = function (root) {
+      hideBox(root, true);
+      document.querySelectorAll('body *').forEach(function (el) {
+        if (getComputedStyle(el).position !== 'fixed' || el.closest('[data-apk-ad]')) return;
+        var r = el.getBoundingClientRect();
+        if (r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9 && !el.querySelector('a[href],video,input,textarea,select')) hideBox(el, true);
+      });
+      [document.body, document.documentElement].forEach(function (el) {
+        if (getComputedStyle(el).overflow === 'hidden') el.style.setProperty('overflow', 'auto', 'important');
+      });
+    };
     // Banner dính ở đáy màn hình có liên kết ra ngoài: trả về khối cố định đó để ẩn cả khối (kể cả nút X).
     // Chỉ xét khối dính đáy, để không ẩn nhầm thanh menu dính đỉnh của trang.
     var bottomBanner = function (el) {
@@ -378,8 +412,18 @@
       var txt = [el.getAttribute('alt'), el.getAttribute('title'), el.getAttribute('aria-label'), u,
         el.tagName === 'A' ? (el.textContent || '').slice(0, 200) : ''].join(' ').toLowerCase();
       if (el.matches(adSelectors)) hideBox(el, true);
-      else if ((u && blockedUrl(u)) || GAMBLE.test(txt)) hideBox(el, false);
+      else if ((u && blockedUrl(u)) || GAMBLE.test(txt)) { hideBox(el, false); var pr0 = popupRoot(el); if (pr0) closePopup(pr0); }
       else if (el.tagName === 'A' && u && crossSite(u)) { var bb = bottomBanner(el); if (bb) hideBox(bb, true); }
+      else if (el.tagName === 'IMG' && el.closest && el.closest('a[href]') && crossSite(el.closest('a[href]').href)) {
+        var lk = el.closest('a[href]');
+        var pr = popupRoot(el);
+        if (pr) closePopup(pr);                              // ảnh quảng cáo trong pop-up: đóng cả pop-up và lớp nền
+        else if (!el.__apkW) {                               // banner ngang: chờ ảnh tải để đo đúng kích thước
+          el.__apkW = 1;
+          var tryW = function () { if (wideBanner(el)) hideBox(lk, true); };
+          tryW(); el.addEventListener('load', tryW);
+        }
+      }
     };
     var sweep = function () { document.querySelectorAll(TARGETS).forEach(check); };
     sweep();
