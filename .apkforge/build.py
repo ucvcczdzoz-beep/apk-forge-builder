@@ -49,7 +49,7 @@ elif mode == 'gallery':
             '.lb:target{display:flex}.lb img{max-width:100%;max-height:100%}</style></head><body><h1>' + name_h +
             '</h1><div class="g">' + ''.join(cells) + '</div>' + ''.join(boxes) + '</body></html>')
     (www / 'index.html').write_text(page, 'utf-8')
-elif mode == 'url':
+elif mode in ('url', 'multi'):
     (www / 'index.html').write_text(
         '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         '<title>' + name_h + '</title><style>html,body{margin:0;background:#000}</style></head><body></body></html>', 'utf-8')
@@ -89,6 +89,17 @@ pub = {
     'appName': cfg['appName'], 'splash': spl, 'security': cfg.get('security', {}),
     'target': cfg['url'] if mode == 'url' else '',
 }
+if mode == 'multi':
+    (www / '__apk' / 'sites').mkdir(parents=True, exist_ok=True)
+    sites_pub = []
+    for x in cfg.get('sites', []):
+        ic = ''
+        if x.get('icon') and (B / x['icon']).exists():
+            shutil.copy(B / x['icon'], www / '__apk' / x['icon'])
+            ic = '/__apk/' + x['icon']
+        sites_pub.append({'name': x['name'], 'url': x['url'], 'icon': ic})
+    pub['sites'] = sites_pub
+    pub['rememberLast'] = bool(cfg.get('rememberLast'))
 if ENC:
     pub['enc'] = ENC
 (www / '__apk' / 'runtime.js').write_text((Path('.apkforge') / 'runtime.js').read_text('utf-8'), 'utf-8')
@@ -148,7 +159,7 @@ min_sdk = max(23, int(cfg.get('minSdk', 24)))
 (W / 'package.json').write_text(json.dumps({'name': 'apkforge-app', 'version': '1.0.0', 'private': True}))
 capcfg = {'appId': cfg['package'], 'appName': cfg['appName'], 'webDir': 'www',
           'server': {'androidScheme': 'https'}}
-if cfg.get('links') == 'app' or mode == 'url':
+if cfg.get('links') == 'app' or mode in ('url', 'multi'):
     capcfg['server']['allowNavigation'] = ['*']
 (W / 'capacitor.config.json').write_text(json.dumps(capcfg, ensure_ascii=False))
 sh('npm install --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7', cwd=W)
@@ -660,6 +671,10 @@ public class MainActivity extends BridgeActivity {
     // ---------- Chặn quảng cáo ----------
     static final String ADB_PREFS = "apk_adblock";
     static final String ADB_KEY = "on";
+    // Khớp một phần tên miền: thương hiệu cờ bạc hay chạy banner. Thêm tên mới ở đây nếu gặp.
+    static final String[] ADB_GAMBLE_KEYS = {
+        "hdbet", "hobet", "bom88", "bu88", "go88", "789bet", "8xbet", "fb88", "i9.top", "3bet"
+    };
     // Danh sách dự phòng native: khai báo riêng trong MainActivity.java.
     // ADB_FALLBACK ở phần Python chỉ dùng để tạo file hosts, không tự xuất hiện trong Java.
     static final String[] ADB_FALLBACK = {
@@ -727,6 +742,7 @@ public class MainActivity extends BridgeActivity {
         if (!mAdblock || host == null || host.isEmpty()) return false;
         AdStore st = mAdStore;
         String h = host.toLowerCase(java.util.Locale.ROOT);
+        for (String k : ADB_GAMBLE_KEYS) if (h.contains(k)) return true; // tên miền cờ bạc: khớp một phần tên
         while (true) {
             // Fallback nhỏ hoạt động kể cả khi danh sách lớn chưa nạp xong.
             for (String d : ADB_FALLBACK) if (d.equals(h)) return true;
@@ -942,6 +958,23 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    // Trang đã tải xong mà chuyển sang tên miền khác không do người dùng bấm (pop-under, chuyển hướng quảng cáo): chặn.
+    // Lúc trang còn đang tải thì bỏ qua, để không làm hỏng chuyển hướng của chính trang.
+    boolean isAdRedirect(android.webkit.WebView v, android.webkit.WebResourceRequest r) {
+        if (!mAdblock || r.getUrl() == null || !r.isForMainFrame() || r.hasGesture()) return false;
+        if (v.getProgress() < 100) return false;
+        String from = v.getUrl() == null ? null : Uri.parse(v.getUrl()).getHost();
+        String to = r.getUrl().getHost();
+        if (from == null || to == null || from.isEmpty() || to.isEmpty()) return false;
+        return !sameSite(from, to);
+    }
+
+    static boolean sameSite(String a, String b) {
+        a = a.toLowerCase(java.util.Locale.ROOT);
+        b = b.toLowerCase(java.util.Locale.ROOT);
+        return a.equals(b) || a.endsWith("." + b) || b.endsWith("." + a);
+    }
+
     // Nội dung rỗng để trang không tải quảng cáo đó
     static android.webkit.WebResourceResponse emptyResponse() {
         return new android.webkit.WebResourceResponse("text/plain", "UTF-8", new java.io.ByteArrayInputStream(new byte[0]));
@@ -953,6 +986,7 @@ public class MainActivity extends BridgeActivity {
         ApkWebClient(android.webkit.WebViewClient p) { this.p = p; }
         @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView v, android.webkit.WebResourceRequest r) {
             if (r.getUrl() != null && isAdHost(r.getUrl().getHost())) return true; // chặn chuyển trang sang trang quảng cáo
+            if (isAdRedirect(v, r)) return true; // chuyển sang tên miền khác khi không do người dùng bấm
             return p != null ? p.shouldOverrideUrlLoading(v, r) : super.shouldOverrideUrlLoading(v, r);
         }
         @Override public android.webkit.WebResourceResponse shouldInterceptRequest(android.webkit.WebView v, android.webkit.WebResourceRequest r) {
@@ -1021,7 +1055,7 @@ public class MainActivity extends BridgeActivity {
                 return;
             }
         }
-        v.evaluateJavascript("if(!window.__apkRt){window.__apkRt=1;window.__APK_CFG={splash:{on:false},security:{},target:''};\n"
+        v.evaluateJavascript("if(!window.__apkRt){window.__apkRt=1;window.__APK_CFG={splash:{on:false},security:{},target:'',multi:{MULTI}};\n"
             + mRt + "\n}", null);
     }
 
@@ -1712,7 +1746,7 @@ mains = list((A / 'app' / 'src' / 'main' / 'java').rglob('MainActivity.java'))
 if mains:
     mp = mains[0]
     pkg = re.search(r'^package\s+([\w.]+);', mp.read_text('utf-8'), re.M).group(1)
-    mp.write_text(JAVA_MAIN.replace('{PKG}', pkg).replace('{RT}', ', '.join('"android.permission.%s"' % p for p in rt)).replace('{BG}', 'true' if BG else 'false').replace('{BGLOC}', 'true' if BGLOC else 'false').replace('{EXACT}', 'true' if EXACT else 'false').replace('{NOTIF}', 'true' if NOTIF else 'false').replace('{BATTERY}', 'true' if BATTERY else 'false'), 'utf-8')
+    mp.write_text(JAVA_MAIN.replace('{PKG}', pkg).replace('{MULTI}', 'true' if mode == 'multi' else 'false').replace('{RT}', ', '.join('"android.permission.%s"' % p for p in rt)).replace('{BG}', 'true' if BG else 'false').replace('{BGLOC}', 'true' if BGLOC else 'false').replace('{EXACT}', 'true' if EXACT else 'false').replace('{NOTIF}', 'true' if NOTIF else 'false').replace('{BATTERY}', 'true' if BATTERY else 'false'), 'utf-8')
     (mp.parent / 'KeepService.java').write_text(JAVA_KEEP.replace('{PKG}', pkg), 'utf-8')
     mf = A / 'app' / 'src' / 'main' / 'AndroidManifest.xml'
     ms = mf.read_text('utf-8')
