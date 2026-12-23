@@ -389,7 +389,7 @@
     try {
       var originalOpen = window.open;
       window.open = function (url) {
-        if (blockedUrl(url) || (crossSite(url) && !userActive())) return null; // pop-up ra tên miền khác khi không do người dùng bấm
+        if (blockedUrl(url) || (crossSite(url) && (C.multi || !userActive()))) return null; // pop-up ra tên miền khác: ứng dụng nhiều trang chặn hẳn; các chế độ khác chỉ chặn khi không do người dùng bấm
         return originalOpen.apply(window, arguments);
       };
     } catch (e) {}
@@ -426,17 +426,47 @@
       }
     };
     var sweep = function () { document.querySelectorAll(TARGETS).forEach(check); };
+    // Lớp nền trống phủ màn hình, nút "Tắt QC": ẩn luôn. Chỉ kiểm tra phần tử mới chèn hoặc vừa đổi class/id để không làm chậm trang.
+    var emptyBackdrop = function (el) {
+      if (el === document.body || el === document.documentElement || getComputedStyle(el).position !== 'fixed') return;
+      var r = el.getBoundingClientRect();
+      if (r.width < innerWidth * 0.9 || r.height < innerHeight * 0.9) return;
+      if (el.querySelector('a,button,input,select,textarea,video,iframe,img,[role=button]') || el.textContent.trim()) return;
+      hideBox(el, true);
+    };
+    var adControl = function (el) {
+      if (el.children.length > 2) return;
+      var t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (t.length > 0 && t.length <= 24 && /^tắt\s*qc\b/i.test(t)) hideBox(el, true);
+    };
+    var pendingFull = [], fullT = 0;
+    var flushFull = function () {
+      fullT = 0;
+      var items = pendingFull; pendingFull = [];
+      items.forEach(function (it) {
+        var n = it.n;
+        if (!n || n.nodeType !== 1) return;
+        var list = it.self ? [n] : [n].concat(Array.prototype.slice.call(n.querySelectorAll('*')));
+        list.forEach(function (el) {
+          if (el.closest && el.closest('[data-apk-ad]')) return;
+          adControl(el); emptyBackdrop(el);
+        });
+      });
+    };
+    var scheduleFull = function (n, self) { pendingFull.push({ n: n, self: !!self }); if (!fullT) fullT = setTimeout(flushFull, 300); };
     sweep();
+    scheduleFull(document.body);
     // Quét lại sau khi danh sách native được nạp và quảng cáo tải bất đồng bộ.
     [450, 1200, 2800].forEach(function (ms) { setTimeout(sweep, ms); });
     // Phần tử mới được kiểm tra ngay khi xuất hiện (trước khi vẽ), không đợi debounce.
     try {
       new MutationObserver(function (muts) {
         muts.forEach(function (m) {
-          if (m.type === 'attributes') { check(m.target); return; }
+          if (m.type === 'attributes') { check(m.target); scheduleFull(m.target, true); return; }
           m.addedNodes.forEach(function (n) {
             if (n.nodeType !== 1) return;
             check(n);
+            scheduleFull(n);
             if (n.querySelectorAll) n.querySelectorAll(TARGETS).forEach(check);
           });
         });
