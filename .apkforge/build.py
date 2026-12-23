@@ -89,6 +89,14 @@ pub = {
     'appName': cfg['appName'], 'splash': spl, 'security': cfg.get('security', {}),
     'target': cfg['url'] if mode == 'url' else '',
 }
+ALLOW_HOSTS = []
+if mode == 'multi':
+    from urllib.parse import urlparse
+    ALLOW_HOSTS = ['localhost']
+    for x in cfg.get('sites', []):
+        h = (urlparse(x.get('url', '')).hostname or '').lower()
+        if h and all(c.isalnum() or c in '.-' for c in h) and h not in ALLOW_HOSTS:
+            ALLOW_HOSTS.append(h)
 if mode == 'multi':
     (www / '__apk' / 'sites').mkdir(parents=True, exist_ok=True)
     sites_pub = []
@@ -980,16 +988,47 @@ public class MainActivity extends BridgeActivity {
         return new android.webkit.WebResourceResponse("text/plain", "UTF-8", new java.io.ByteArrayInputStream(new byte[0]));
     }
 
+    // Hàng rào điều hướng (chỉ ứng dụng nhiều trang web): trang chính chỉ được sang các tên miền của những trang đã thêm.
+    // Áp dụng cho mọi kiểu chuyển trang: bấm, chuyển hướng máy chủ và JavaScript. Khung con (video, khung quảng cáo) không bị ảnh hưởng.
+    static final boolean APK_MULTI = {MULTI};
+    static final String[] APK_ALLOW = new String[]{ {ALLOW} };
+    private long mFenceToastAt = 0;
+    boolean fenceBlocked(android.webkit.WebResourceRequest r) {
+        if (!APK_MULTI || r.getUrl() == null || !r.isForMainFrame()) return false;
+        Uri u = r.getUrl();
+        String sc = u.getScheme() == null ? "" : u.getScheme().toLowerCase(java.util.Locale.ROOT);
+        if (sc.equals("about")) return false;
+        if (!sc.equals("http") && !sc.equals("https")) return true;   // intent://, market://, tel:, data:... đều chặn
+        String h = u.getHost() == null ? "" : u.getHost().toLowerCase(java.util.Locale.ROOT);
+        for (String a : APK_ALLOW) if (h.equals(a) || h.endsWith("." + a)) return false;
+        return true;
+    }
+    void fenceToast() {
+        long now = System.currentTimeMillis();
+        if (now - mFenceToastAt < 3000) return;
+        mFenceToastAt = now;
+        android.widget.Toast.makeText(MainActivity.this, "Đã chặn: trang không thuộc danh sách của ứng dụng", android.widget.Toast.LENGTH_SHORT).show();
+    }
+    static android.webkit.WebResourceResponse fenceResponse() {
+        String html = "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head>"
+            + "<body style=\"margin:0;padding:28px;background:#07070d;color:#f4f4fb;font-family:system-ui,sans-serif\">"
+            + "<h3 style=\"margin:0 0 10px\">Đã chặn trang này</h3>"
+            + "<p style=\"margin:0;line-height:1.5;opacity:.8\">Trang này không thuộc danh sách của ứng dụng. Bấm nút quay lại để tiếp tục.</p></body></html>";
+        return new android.webkit.WebResourceResponse("text/html", "UTF-8", new java.io.ByteArrayInputStream(html.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
     // Bọc WebViewClient của Capacitor: giữ nguyên mọi hành vi cũ, chỉ thêm việc tiêm runtime sau khi trang tải xong
     class ApkWebClient extends android.webkit.WebViewClient {
         final android.webkit.WebViewClient p;
         ApkWebClient(android.webkit.WebViewClient p) { this.p = p; }
         @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView v, android.webkit.WebResourceRequest r) {
+            if (fenceBlocked(r)) { fenceToast(); return true; } // hàng rào: trang chính không sang tên miền ngoài danh sách
             if (r.getUrl() != null && isAdHost(r.getUrl().getHost())) return true; // chặn chuyển trang sang trang quảng cáo
             if (isAdRedirect(v, r)) return true; // chuyển sang tên miền khác khi không do người dùng bấm
             return p != null ? p.shouldOverrideUrlLoading(v, r) : super.shouldOverrideUrlLoading(v, r);
         }
         @Override public android.webkit.WebResourceResponse shouldInterceptRequest(android.webkit.WebView v, android.webkit.WebResourceRequest r) {
+            if (fenceBlocked(r)) return fenceResponse(); // chuyển hướng máy chủ sang tên miền ngoài danh sách: thay bằng trang thông báo
             if (r.getUrl() != null && isAdHost(r.getUrl().getHost())) return emptyResponse();
             return p != null ? p.shouldInterceptRequest(v, r) : super.shouldInterceptRequest(v, r);
         }
@@ -1746,7 +1785,7 @@ mains = list((A / 'app' / 'src' / 'main' / 'java').rglob('MainActivity.java'))
 if mains:
     mp = mains[0]
     pkg = re.search(r'^package\s+([\w.]+);', mp.read_text('utf-8'), re.M).group(1)
-    mp.write_text(JAVA_MAIN.replace('{PKG}', pkg).replace('{MULTI}', 'true' if mode == 'multi' else 'false').replace('{RT}', ', '.join('"android.permission.%s"' % p for p in rt)).replace('{BG}', 'true' if BG else 'false').replace('{BGLOC}', 'true' if BGLOC else 'false').replace('{EXACT}', 'true' if EXACT else 'false').replace('{NOTIF}', 'true' if NOTIF else 'false').replace('{BATTERY}', 'true' if BATTERY else 'false'), 'utf-8')
+    mp.write_text(JAVA_MAIN.replace('{PKG}', pkg).replace('{MULTI}', 'true' if mode == 'multi' else 'false').replace('{ALLOW}', ', '.join('"%s"' % h for h in ALLOW_HOSTS)).replace('{RT}', ', '.join('"android.permission.%s"' % p for p in rt)).replace('{BG}', 'true' if BG else 'false').replace('{BGLOC}', 'true' if BGLOC else 'false').replace('{EXACT}', 'true' if EXACT else 'false').replace('{NOTIF}', 'true' if NOTIF else 'false').replace('{BATTERY}', 'true' if BATTERY else 'false'), 'utf-8')
     (mp.parent / 'KeepService.java').write_text(JAVA_KEEP.replace('{PKG}', pkg), 'utf-8')
     mf = A / 'app' / 'src' / 'main' / 'AndroidManifest.xml'
     ms = mf.read_text('utf-8')
