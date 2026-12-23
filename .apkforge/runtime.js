@@ -825,15 +825,81 @@
   // Trên trang web đã mở có nút phích cắm góc trên bên trái để quay lại lưới.
   var HOME = 'https://localhost/#grid';
   var PLUG_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v5M15 2v5M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v6"/></svg>';
+  // Nút phích cắm: kéo đi đâu cũng được (mượt, giữ trong màn hình, nhớ vị trí).
+  // Muốn về lưới thì chạm hai lần trong 2 giây; chạm một lần chỉ hiện gợi ý.
   function homeBtn() {
     if (!C.multi || document.getElementById('apk-home')) return;
-    var b = mk('button', 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:8px;z-index:2147483600;width:40px;height:40px;padding:0;border:0;border-radius:99px;background:rgba(0,0,0,.6);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer');
+    var SIZE = 44, MARGIN = 4, ARM_MS = 2000, DX = SIZE + 8;
+    var b = mk('button', 'position:fixed;left:8px;top:calc(env(safe-area-inset-top,0px) + 8px);z-index:2147483600;width:' + SIZE + 'px;height:' + SIZE + 'px;padding:0;border:0;border-radius:99px;background:rgba(0,0,0,.62);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 10px rgba(0,0,0,.4);cursor:pointer;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;will-change:transform;transition:background-color .2s ease,box-shadow .2s ease;transform:translate3d(0,0,0)');
     b.id = 'apk-home';
-    b.setAttribute('aria-label', 'Chọn trang web khác');
+    b.setAttribute('aria-label', 'Chạm hai lần để chọn trang web khác');
     b.innerHTML = PLUG_SVG;
-    b.onclick = function () { location.href = HOME; };
+    var tip = mk('span', 'position:absolute;top:50%;left:' + DX + 'px;white-space:nowrap;padding:7px 12px;border-radius:99px;background:rgba(0,0,0,.72);color:#fff;font:600 13px system-ui,-apple-system,sans-serif;opacity:0;transform:translateY(-50%) scale(.92);transition:opacity .2s ease,transform .2s ease;pointer-events:none', 'Chạm lần nữa để chọn trang khác');
+    b.appendChild(tip);
     document.documentElement.appendChild(b);
+
+    var base = { l: 0, t: 0 }, pos = { x: 0, y: 0 }, drag = null, dragEnd = 0, armed = false, armT = 0, raf = 0;
+    function paint() { raf = 0; b.style.transform = 'translate3d(' + pos.x + 'px,' + pos.y + 'px,0)'; }
+    // Vị trí gốc (chưa kéo) để đổi tọa độ kéo ra vị trí trên màn hình
+    function measure() { paint(); var r = b.getBoundingClientRect(); base = { l: r.left - pos.x, t: r.top - pos.y }; }
+    function clamp(x, y) {
+      return {
+        x: Math.min(innerWidth - SIZE - MARGIN - base.l, Math.max(MARGIN - base.l, x)),
+        y: Math.min(innerHeight - SIZE - MARGIN - base.t, Math.max(MARGIN - base.t, y))
+      };
+    }
+    // Chỉ đổi transform theo khung hình (requestAnimationFrame) nên kéo không bị giật
+    function place(x, y) {
+      var p = clamp(x, y); pos.x = p.x; pos.y = p.y;
+      if (!raf) raf = requestAnimationFrame(paint);
+    }
+    function save() { try { ls('__apk_plug', JSON.stringify({ x: Math.round(pos.x), y: Math.round(pos.y) })); } catch (e) {} }
+
+    measure();
+    try { var sv = JSON.parse(ls('__apk_plug') || 'null'); if (sv && isFinite(sv.x) && isFinite(sv.y)) place(sv.x, sv.y); } catch (e) {}
+    paint();
+
+    b.addEventListener('pointerdown', function (e) {
+      drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, px: pos.x, py: pos.y, moved: false };
+      try { b.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    b.addEventListener('pointermove', function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+      if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 6) return;   // dưới 6px là chạm, không phải kéo
+      drag.moved = true; disarm();
+      place(drag.px + dx, drag.py + dy);
+    });
+    function endPress() {
+      if (!drag) return;
+      var moved = drag.moved; drag = null;
+      if (moved) { dragEnd = Date.now(); save(); }
+    }
+    b.addEventListener('pointerup', endPress);
+    b.addEventListener('pointercancel', endPress);
+
+    function arm() {
+      armed = true; clearTimeout(armT);
+      var onRight = b.getBoundingClientRect().left > innerWidth / 2;   // gợi ý hiện về phía còn chỗ
+      tip.style.left = onRight ? 'auto' : DX + 'px';
+      tip.style.right = onRight ? DX + 'px' : 'auto';
+      tip.style.opacity = '1'; tip.style.transform = 'translateY(-50%) scale(1)';
+      b.style.background = 'rgba(124,92,255,.92)';
+      armT = setTimeout(disarm, ARM_MS);
+    }
+    function disarm() {
+      armed = false; clearTimeout(armT);
+      tip.style.opacity = '0'; tip.style.transform = 'translateY(-50%) scale(.92)';
+      b.style.background = 'rgba(0,0,0,.62)';
+    }
+    b.addEventListener('click', function () {
+      if (Date.now() - dragEnd < 400) return;   // vừa kéo xong thì không tính là chạm
+      if (armed) { disarm(); location.href = HOME; return; }
+      arm();
+    });
+    window.addEventListener('resize', function () { measure(); place(pos.x, pos.y); });
   }
+
   // Ảnh đại diện: ảnh đã tải lên; không có thì lấy biểu tượng của trang (cần mạng); không có nữa thì hiện chữ cái đầu
   function favUrl(u) {
     try { var h = new URL(u).hostname; return /\./.test(h) ? 'https://www.google.com/s2/favicons?sz=128&domain=' + encodeURIComponent(h) : ''; } catch (e) { return ''; }
@@ -841,6 +907,8 @@
   function launcher() {
     var ov = mk('div', 'position:fixed;inset:0;z-index:2147483000;overflow-y:auto;-webkit-overflow-scrolling:touch;background:#07070d;color:#f4f4fb;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;box-sizing:border-box;padding:calc(env(safe-area-inset-top,0px) + 56px) 14px calc(env(safe-area-inset-bottom,0px) + 24px)');
     ov.id = 'apk-launcher';
+    ov.style.overscrollBehavior = 'contain';
+    addStyle('#apk-launcher button{transition:transform .12s ease}#apk-launcher button:active{transform:scale(.95)}');
     var grid = mk('div', 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px');
     (C.sites || []).forEach(function (s) {
       var t = mk('button', 'appearance:none;margin:0;min-width:0;aspect-ratio:1/1;padding:10px 6px;border:1px solid rgba(255,255,255,.1);border-radius:22px;background:rgba(255,255,255,.05);color:inherit;font:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;cursor:pointer');
