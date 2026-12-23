@@ -310,7 +310,7 @@
     var on = false;
     try { on = ApkNative.adblockState() === 1; } catch (e) { return; }
     if (!on) return;
-    var GAMBLE = /nhà cái|nha cai|casino|baccarat|nổ hũ|\bno hu\b|bắn cá|\bban ca\b|đá gà|cá cược|cược|sòng bạc|i9\.top|bom88|bu88|go88|hobet|\b3bet\b/;
+    var GAMBLE = /nhà cái|nha cai|casino|baccarat|nổ hũ|\bno hu\b|bắn cá|\bban ca\b|đá gà|cá cược|cược|sòng bạc|i9\.top|bom88|bu88|go88|hobet|hdbet|789bet|8xbet|fb88|\b3bet\b|nạp rút|rút tiền|lô đề|đánh đề|cá độ|tài xỉu|đánh bạc|xổ số|siêu tốc/;
     var cache = Object.create(null);
     var bad = function (u) {
       var h = '';
@@ -331,11 +331,31 @@
       box.style.setProperty('display', 'none', 'important');
     };
     var blockedUrl = function (u) { return !!u && bad(u); };
+    // Liên kết ra tên miền khác trang đang mở
+    var host0 = location.hostname;
+    var crossSite = function (u) {
+      var h = '';
+      try { h = new URL(u, location.href).hostname; } catch (e) { return false; }
+      return !!h && h !== host0 && h.slice(-host0.length - 1) !== '.' + host0 && host0.slice(-h.length - 1) !== '.' + h;
+    };
+    var userActive = function () { return !!(navigator.userActivation && navigator.userActivation.isActive); };
+    // Banner dính ở đáy màn hình có liên kết ra ngoài: trả về khối cố định đó để ẩn cả khối (kể cả nút X).
+    // Chỉ xét khối dính đáy, để không ẩn nhầm thanh menu dính đỉnh của trang.
+    var bottomBanner = function (el) {
+      var box = null;
+      for (var p = el; p && p !== document.documentElement; p = p.parentElement) {
+        if (getComputedStyle(p).position === 'fixed') box = p;
+      }
+      if (!box || box === document.body) return null;
+      var r = box.getBoundingClientRect();
+      var atBottom = r.bottom >= window.innerHeight * 0.85 && r.height > 0 && r.height <= window.innerHeight * 0.25;
+      return atBottom && !box.querySelector('video,input,textarea,select') ? box : null;
+    };
     // Chặn pop-up/pop-under khi đích đến đã có trong danh sách quảng cáo.
     try {
       var originalOpen = window.open;
       window.open = function (url) {
-        if (blockedUrl(url)) return null;
+        if (blockedUrl(url) || (crossSite(url) && !userActive())) return null; // pop-up ra tên miền khác khi không do người dùng bấm
         return originalOpen.apply(window, arguments);
       };
     } catch (e) {}
@@ -359,6 +379,7 @@
         el.tagName === 'A' ? (el.textContent || '').slice(0, 200) : ''].join(' ').toLowerCase();
       if (el.matches(adSelectors)) hideBox(el, true);
       else if ((u && blockedUrl(u)) || GAMBLE.test(txt)) hideBox(el, false);
+      else if (el.tagName === 'A' && u && crossSite(u)) { var bb = bottomBanner(el); if (bb) hideBox(bb, true); }
     };
     var sweep = function () { document.querySelectorAll(TARGETS).forEach(check); };
     sweep();
@@ -800,6 +821,50 @@
     window.__apkPipBtn = function (on) { b.style.display = on ? 'block' : 'none'; };
   }
 
+  // Chế độ Nhiều trang web: màn hình chính là lưới ô (avatar + tên), chạm một ô để mở trang đó.
+  // Trên trang web đã mở có nút phích cắm góc trên bên trái để quay lại lưới.
+  var HOME = 'https://localhost/#grid';
+  var PLUG_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v5M15 2v5M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v6"/></svg>';
+  function homeBtn() {
+    if (!C.multi || document.getElementById('apk-home')) return;
+    var b = mk('button', 'position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);left:8px;z-index:2147483600;width:40px;height:40px;padding:0;border:0;border-radius:99px;background:rgba(0,0,0,.6);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer');
+    b.id = 'apk-home';
+    b.setAttribute('aria-label', 'Chọn trang web khác');
+    b.innerHTML = PLUG_SVG;
+    b.onclick = function () { location.href = HOME; };
+    document.documentElement.appendChild(b);
+  }
+  // Ảnh đại diện: ảnh đã tải lên; không có thì lấy biểu tượng của trang (cần mạng); không có nữa thì hiện chữ cái đầu
+  function favUrl(u) {
+    try { var h = new URL(u).hostname; return /\./.test(h) ? 'https://www.google.com/s2/favicons?sz=128&domain=' + encodeURIComponent(h) : ''; } catch (e) { return ''; }
+  }
+  function launcher() {
+    var ov = mk('div', 'position:fixed;inset:0;z-index:2147483000;overflow-y:auto;-webkit-overflow-scrolling:touch;background:#07070d;color:#f4f4fb;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;box-sizing:border-box;padding:calc(env(safe-area-inset-top,0px) + 56px) 14px calc(env(safe-area-inset-bottom,0px) + 24px)');
+    ov.id = 'apk-launcher';
+    var grid = mk('div', 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px');
+    (C.sites || []).forEach(function (s) {
+      var t = mk('button', 'appearance:none;margin:0;min-width:0;aspect-ratio:1/1;padding:10px 6px;border:1px solid rgba(255,255,255,.1);border-radius:22px;background:rgba(255,255,255,.05);color:inherit;font:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;cursor:pointer');
+      var av = mk('div', 'position:relative;width:64%;aspect-ratio:1/1;border-radius:24%;overflow:hidden;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#6366f1 0%,#a855f7 55%,#ec4899 100%);color:#fff;font-weight:800;font-size:26px');
+      av.textContent = (String(s.name || '?').trim().charAt(0) || '?').toUpperCase();
+      var src = s.icon || favUrl(s.url);
+      if (src) {
+        var im = document.createElement('img'); im.src = src; im.alt = '';
+        im.style.cssText = s.icon ? 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover'
+          : 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:18%;box-sizing:border-box;background:#fff';
+        im.onerror = function () { this.remove(); };
+        av.appendChild(im);
+      }
+      var nm = mk('span', 'max-width:100%;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis');
+      nm.textContent = s.name || s.url;
+      t.appendChild(av); t.appendChild(nm);
+      t.onclick = function () { ls('__apk_last', s.url); location.href = s.url; };
+      grid.appendChild(t);
+    });
+    ov.appendChild(grid);
+    (document.body || document.documentElement).appendChild(ov);
+    // Ghi #grid vào lịch sử: quay lại từ trang web sẽ về lưới, không tự mở trang lần trước
+    try { history.replaceState(history.state, '', '#grid'); } catch (e) {}
+  }
   function natives() {
     window.apkNotify = function (t, b) { try { if (window.ApkNative) ApkNative.showNotification(String(t), String(b)); } catch (e) {} };
     var syncMedia = function () {
@@ -825,6 +890,7 @@
     nativeMedia();
     nativeClipboard();
     adBlockBtn();
+    homeBtn();
     adCosmetic();
     // Ẩn nút chụp ảnh của website nằm đè góc phải khung phim; không đụng quyền camera của Android.
     function hidePlayerCaptureButton() {
@@ -861,6 +927,13 @@
   natives();
   splash().then(pinGate).then(function () {
     if (C.target) { location.replace(C.target); return; }
+    if (C.sites && C.sites.length) {
+      // Mở thẳng trang lần trước (nếu bật). Khi bấm phích cắm (#grid) thì luôn hiện lưới.
+      var last = C.rememberLast && location.hash !== '#grid' ? ls('__apk_last') : null;
+      var hit = last ? C.sites.filter(function (s) { return s.url === last; })[0] : null;
+      if (hit) { location.replace(hit.url); return; }
+      launcher(); return;
+    }
     if (C.enc) decryptHtml(C.enc).then(function (h) { document.open(); document.write(h); document.close(); guards(); natives(); });
   });
 })();
