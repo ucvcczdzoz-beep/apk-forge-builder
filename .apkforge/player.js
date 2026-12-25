@@ -5,7 +5,7 @@
   window.__apkPS = 1;
 
   var KEY = 'apk_player_settings';
-  var DEF = { unified: true, swipe: true, rate: 1, loop: false, resume: true, skipIntro: 0, autoNext: false, skipOutro: 0, keepAwake: false, fit: '', zoom: 100, flip: false, rotate: false, bright: 100, contrast: 100, sat: 100, warm: 0, boost: 100, bass: 0 };
+  var DEF = { unified: true, swipe: true, rate: 1, loop: false, resume: true, skipIntro: 0, autoNext: false, skipOutro: 0, keepAwake: false, fit: '', zoom: 100, flip: false, rotate: false, bright: 100, contrast: 100, sat: 100, warm: 0, boost: 100, bass: 0, volume: 100, avSync: 0, subSize: 22, subColor: '#ffffff', subBottom: 8, subEnabled: true, glass: true, neon: true, tabAnim: true, autoHide: true, opacity: 92, orientationLock: false, screenLock: false };
   var cfg = {}, k;
   for (k in DEF) cfg[k] = DEF[k];
   try { var old = JSON.parse(localStorage.getItem(KEY) || '{}'); for (k in DEF) if (typeof old[k] === typeof DEF[k]) cfg[k] = old[k]; } catch (e) {}
@@ -45,7 +45,7 @@
     if (changed || styled.has(v)) {
       v.style.filter = f.join(' ');
       v.style.transform = t.join(' ');
-      v.style.objectFit = cfg.fit;
+      v.style.objectFit = cfg.fit === 'original' ? 'contain' : cfg.fit;
       if (changed) styled.add(v); else styled.delete(v);
     }
   }
@@ -63,20 +63,20 @@
   function applyAudio(v) {
     var n = v && audio.get(v);
     if (!n) {
-      if ((cfg.boost === 100 && !cfg.bass) || !canBoost(v)) return;
+      if ((cfg.boost === 100 && !cfg.bass && !cfg.avSync) || !canBoost(v)) return;
       try {
         ac = ac || new (window.AudioContext || window.webkitAudioContext)();
         if (ac.state !== 'running') { ac.resume(); if (ac.state !== 'running') { setTimeout(function () { if (ac.state === 'running') applyAudio(v); }, 250); return; } }
-        n = { bass: ac.createBiquadFilter(), gain: ac.createGain() };
+        n = { bass: ac.createBiquadFilter(), gain: ac.createGain(), delay: ac.createDelay(1.5) };
         n.bass.type = 'lowshelf'; n.bass.frequency.value = 180;
         var comp = ac.createDynamicsCompressor(); // hạn chế rè khi khuếch đại
         ac.createMediaElementSource(v).connect(n.bass);
-        n.bass.connect(n.gain); n.gain.connect(comp); comp.connect(ac.destination);
+        n.bass.connect(n.gain); n.gain.connect(n.delay); n.delay.connect(comp); comp.connect(ac.destination);
         audio.set(v, n);
       } catch (e) { return; }
     }
     n.gain.gain.value = cfg.boost / 100;
-    n.bass.gain.value = cfg.bass;
+    n.bass.gain.value = cfg.bass; n.delay.delayTime.value = Math.max(0, cfg.avSync / 1000);
   }
 
   /* ---------- theo dõi từng video ---------- */
@@ -96,6 +96,7 @@
     v.addEventListener('emptied', function () { needStart = true; ab.a = ab.b = null; });
     v.addEventListener('playing', function () { begin(); applyRate(v); apply(v); applyAudio(v); if (ac) ac.resume(); });
     v.addEventListener('timeupdate', function () {
+      syncSubtitle();
       if (ab.b !== null && v === video && v.currentTime >= ab.b) v.currentTime = ab.a;
       if (!outroTried && cfg.skipOutro && isFinite(v.duration) && v.duration >= 300 && v.duration - v.currentTime <= cfg.skipOutro) { outroTried = true; goNext(); }
       var now = Date.now();
@@ -230,6 +231,48 @@
     draw();
   }
 
+
+  var subTrack = [], subNode = null, subOffset = 0;
+  function parseSubs(raw) {
+    var clean = String(raw || '').replace(/\r/g,'').replace(/^\uFEFF/,'');
+    var blocks = clean.split(/\n\s*\n/), out = [];
+    blocks.forEach(function (b) {
+      var lines = b.split('\n'), ix = lines.findIndex(function(x){return /-->/.test(x);});
+      if (ix < 0) return;
+      var m = lines[ix].match(/(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}|\d{1,2}:\d{2}[,.]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}|\d{1,2}:\d{2}[,.]\d{1,3})/);
+      if (!m) return;
+      function sec(t){var p=t.replace(',','.').split(':');return p.length===3?(+p[0])*3600+(+p[1])*60+parseFloat(p[2]):(+p[0])*60+parseFloat(p[1]);}
+      var text=lines.slice(ix+1).join('\n').replace(/<[^>]*>/g,'').trim();
+      if(text) out.push({a:sec(m[1]),b:sec(m[2]),t:text});
+    });
+    return out.sort(function(a,b){return a.a-b.a;});
+  }
+  function subtitleNode() {
+    if (!subNode) { subNode=el('div','position:fixed;left:5%;right:5%;bottom:8%;z-index:2147483590;text-align:center;pointer-events:none;font:700 22px/1.35 sans-serif;color:#fff;text-shadow:0 2px 5px #000,0 0 9px #000;white-space:pre-line'); subNode.style.webkitTextStroke='0.35px #111'; }
+    mount(subNode); subNode.style.fontSize=cfg.subSize+'px'; subNode.style.color=cfg.subColor; subNode.style.bottom=cfg.subBottom+'%';
+    return subNode;
+  }
+  function syncSubtitle() {
+    if (!video || !subTrack.length || !cfg.subEnabled) { if(subNode) subNode.textContent=''; return; }
+    var t=video.currentTime-subOffset, hit=null;
+    for(var i=0;i<subTrack.length;i++){if(t>=subTrack[i].a && t<=subTrack[i].b){hit=subTrack[i];break;}}
+    subtitleNode().textContent=hit?hit.t:'';
+  }
+  function loadSubtitle(file) {
+    var reader=new FileReader();
+    reader.onload=function(){subTrack=parseSubs(reader.result); if(!subTrack.length){toastSub('Không đọc được định dạng SRT');return;} cfg.subEnabled=true;save();syncSubtitle();if(panel)draw();};
+    reader.readAsText(file,'UTF-8');
+  }
+  function toastSub(msg){ if(note)note.textContent=msg; else console.log(msg); }
+  function requestFullscreen() {
+    var target=video && (video.parentElement || video);
+    try { var p=(target.requestFullscreen||target.webkitRequestFullscreen).call(target); if(p&&p.catch)p.catch(function(){video.requestFullscreen&&video.requestFullscreen();}); }
+    catch(e){try{video.requestFullscreen();}catch(x){}}
+  }
+  function enterPip(){try{if(window.ApkNative&&ApkNative.enterPip){ApkNative.enterPip();return;}if(video&&video.requestPictureInPicture)video.requestPictureInPicture();}catch(e){}}
+  function lockOrientation(on){try{if(on&&screen.orientation&&screen.orientation.lock)screen.orientation.lock('landscape').catch(function(){});else if(screen.orientation&&screen.orientation.unlock)screen.orientation.unlock();}catch(e){}}
+
+  function skinPanel(){if(!panel)return;panel.style.background=cfg.glass?'rgba(9,15,30,'+(cfg.opacity/100)+')':'#101827';panel.style.backdropFilter=cfg.glass?'blur(26px) saturate(180%)':'none';panel.style.webkitBackdropFilter=panel.style.backdropFilter;panel.style.borderColor=cfg.neon?'rgba(34,211,238,.9)':'rgba(255,255,255,.14)';panel.style.boxShadow=cfg.neon?'0 0 0 1px rgba(34,211,238,.24),0 0 28px rgba(34,211,238,.28),0 24px 70px rgba(0,0,0,.65)':'0 18px 50px rgba(0,0,0,.6)';}
   function draw() {
     if (!panel) return;
     var top = body.scrollTop;
@@ -255,7 +298,10 @@
       dropRow('Bỏ qua ED (sang tập sau khi còn lại)', cfg.skipOutro, [[0, 'Tắt'], [60, '60s'], [90, '90s'], [120, '120s']], function (x) { cfg.skipOutro = x; save(); });
       dropRow('Hẹn giờ tạm dừng', sleepMin, [[0, 'Tắt'], [15, '15p'], [30, '30p'], [45, '45p'], [60, '60p']], function (x) { sleepMin = x; sleepAt = x ? Date.now() + x * 60000 : 0; }, sleepAt ? 'còn ' + Math.max(1, Math.ceil((sleepAt - Date.now()) / 60000)) + ' phút' : '');
     } else if (tab === 'video') {
-      dropRow('Hình ảnh', cfg.fit, [['', 'Mặc định'], ['contain', 'Vừa'], ['cover', 'Lấp đầy'], ['fill', 'Kéo giãn']], function (x) { cfg.fit = x; save(); apply(video); });
+      dropRow('Tỷ lệ khung hình', cfg.fit, [['', 'Fit tự động'], ['contain', 'Fit'], ['cover', 'Fill'], ['original', 'Original']], function (x) { cfg.fit = x; save(); apply(video); });
+      chipRow('Màn hình', [['Toàn màn hình', requestFullscreen], ['PiP', enterPip]]);
+      toggleRow('Khóa xoay ngang', cfg.orientationLock, function(x){cfg.orientationLock=x;save();lockOrientation(x);});
+      toggleRow('Khóa màn hình khi xem', cfg.screenLock, function(x){cfg.screenLock=x;cfg.keepAwake=x;save();keepAwake();});
       sliderRow('Phóng to', 'zoom', 100, 200, 5, '%', apply);
       sliderRow('Độ sáng', 'bright', 50, 150, 5, '%', apply);
       sliderRow('Tương phản', 'contrast', 50, 150, 5, '%', apply);
@@ -265,6 +311,8 @@
       toggleRow('Xoay 180°', cfg.rotate, function (x) { cfg.rotate = x; save(); apply(video); });
     } else if (tab === 'audio') {
       toggleRow('Tắt tiếng', !!(video && video.muted), function (x) { if (video) video.muted = x; });
+      sliderRow('Âm lượng trình phát', 'volume', 0, 100, 5, '%', function(){if(video){video.volume=cfg.volume/100;video.muted=cfg.volume===0;}});
+      sliderRow('Đồng bộ âm thanh với hình ảnh', 'avSync', 0, 500, 10, ' ms', function(){applyAudio(video);});
       if (video && (audio.get(video) || canBoost(video))) {
         sliderRow('Tăng âm lượng', 'boost', 100, 300, 10, '%', applyAudio);
         sliderRow('Tăng âm trầm', 'bass', 0, 15, 1, ' dB', applyAudio);
@@ -272,9 +320,20 @@
         infoRow('Tăng âm lượng', 'Nguồn này không hỗ trợ');
       }
     } else if (tab === 'sub') {
-      infoRow('Tùy chỉnh phụ đề', 'Chưa hỗ trợ trong app');
+      var pick=el('input','display:block;width:100%;margin:8px 0;color:#fff;font:13px sans-serif');pick.type='file';pick.accept='.srt,text/plain';pick.onchange=function(){if(pick.files&&pick.files[0])loadSubtitle(pick.files[0]);};
+      rowBase('Chọn file phụ đề SRT',null,pick);
+      toggleRow('Hiển thị phụ đề',cfg.subEnabled,function(x){cfg.subEnabled=x;save();syncSubtitle();});
+      sliderRow('Kích thước chữ','subSize',14,36,1,' px',function(){syncSubtitle();});
+      var colors=el('div','display:flex;gap:10px;align-items:center;padding-top:8px'), color=el('input','width:48px;height:38px;border:0;background:transparent');color.type='color';color.value=cfg.subColor;color.oninput=function(){cfg.subColor=color.value;save();syncSubtitle();};colors.appendChild(color);rowBase('Màu chữ',null,colors);
+      sliderRow('Vị trí phụ đề','subBottom',2,24,1,'%',function(){syncSubtitle();});
+      sliderRow('Đồng bộ thời gian','avSync',-500,500,50,' ms',function(){subOffset=cfg.avSync/1000;syncSubtitle();});
     } else if (tab === 'ui') {
       toggleRow('Player chung của app', cfg.unified, function (x) { cfg.unified = x; save(); setTimeout(tick, 0); });
+      toggleRow('Giao diện kính mờ',cfg.glass,function(x){cfg.glass=x;save();skinPanel();});
+      toggleRow('Viền xanh neon',cfg.neon,function(x){cfg.neon=x;save();skinPanel();});
+      toggleRow('Hiệu ứng chuyển tab',cfg.tabAnim,function(x){cfg.tabAnim=x;save();});
+      toggleRow('Tự ẩn thanh điều khiển',cfg.autoHide,function(x){cfg.autoHide=x;save();});
+      sliderRow('Độ trong suốt','opacity',35,100,5,'%',function(){skinPanel();});
       toggleRow('Giữ màn hình sáng khi đang phát', cfg.keepAwake, function (x) { cfg.keepAwake = x; save(); });
     } else if (tab === 'keys') {
       infoRow('Chạm đúp bên trái / phải', 'Tua −10s / +10s');
@@ -313,13 +372,13 @@
       b.type = 'button'; b.setAttribute('data-tab', t[0]);
       b.appendChild(svg(t[2], 22));
       b.appendChild(el('span', 'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', t[1]));
-      b.onclick = function () { tab = t[0]; openDrop = ''; body.scrollTop = 0; draw(); };
+      b.onclick = function () { tab = t[0]; openDrop = ''; body.scrollTop = 0; if(cfg.tabAnim){body.style.opacity='0';body.style.transform='translateY(7px)';setTimeout(function(){draw();body.style.transition='opacity .22s ease,transform .22s ease';body.style.opacity='1';body.style.transform='none';},45);}else draw(); };
       navEl.appendChild(b);
     });
     body = el('div', 'flex:1;min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain');
     main.appendChild(navEl); main.appendChild(body);
     panel.appendChild(head); panel.appendChild(main);
-    mount(panel); native(true); draw();
+    mount(panel); native(true); skinPanel(); draw();
   }
 
   // Toàn màn hình chỉ vẽ phần tử nằm trong khối fullscreen nên phải chuyển nút và bảng vào đó
@@ -332,11 +391,11 @@
     if (!gear) return;
     gear.style.opacity = '1'; gear.style.pointerEvents = 'auto';
     clearTimeout(hideT);
-    hideT = setTimeout(function () { gear.style.opacity = '0'; gear.style.pointerEvents = 'none'; }, 3500);
+    hideT = setTimeout(function () { gear.style.opacity = '0'; gear.style.pointerEvents = 'none'; }, cfg.autoHide ? 2600 : 999999);
   }
   function tick() {
     var v = findVideo();
-    if (v !== video) { video = v; hasMenu = false; entry && entry.remove(); entry = null; ab.a = ab.b = null; if (v) { hook(v); apply(v); applyRate(v); if (!v.paused) applyAudio(v); } if (panel) draw(); }
+    if (v !== video) { video = v; hasMenu = false; entry && entry.remove(); entry = null; ab.a = ab.b = null; if (v) { hook(v); apply(v); v.volume=cfg.volume/100; applyRate(v); if (!v.paused) applyAudio(v); } if (panel) draw(); }
     if (sleepAt && Date.now() >= sleepAt) { sleepAt = 0; sleepMin = 0; if (video) video.pause(); if (panel) draw(); }
     keepAwake();
     if (!video || window.innerWidth < 280) { close(); removeUi(); if (gear) gear.style.display = 'none'; return; }
@@ -374,31 +433,52 @@
   }
   function swipeStart(e) {
     sw = null;
-    if (!cfg.swipe || !video || panel || !fsEl() || e.touches.length !== 1) return;
-    if (e.target !== ui && e.target !== ctl && e.target && e.target.closest && e.target.closest('[data-apk-ps],button,a,input,select,textarea,[role="button"],[role="slider"],.vjs-control-bar,.jw-controlbar,.plyr__controls')) return;
-    var t = e.touches[0];
-    // Chừa mép trên (kéo thanh thông báo) và phần dưới (thanh tua)
-    if (t.clientY < window.innerHeight * 0.12 || t.clientY > window.innerHeight * 0.8) return;
-    sw = { x: t.clientX, y: t.clientY, bright: t.clientX < window.innerWidth / 2, on: false, from: 0 };
+    // Cho phép vuốt tua trực tiếp trên video ở cả chế độ toàn màn hình lẫn player phủ của APK.
+    if (!cfg.swipe || !video || panel || (!fsEl() && !ui) || e.touches.length !== 1) return;
+    if (e.target && e.target.closest && e.target.closest('[data-apk-ps],button,a,input,select,textarea,[role="button"],[role="slider"],.vjs-control-bar,.jw-controlbar,.plyr__controls')) return;
+    var t = e.touches[0], rect = ui ? ui.getBoundingClientRect() : {top:0,bottom:window.innerHeight,left:0,right:window.innerWidth};
+    if (t.clientY < Math.max(rect.top, window.innerHeight * 0.08) || t.clientY > Math.min(rect.bottom, window.innerHeight * 0.88)) return;
+    sw = { x:t.clientX, y:t.clientY, startX:t.clientX, startY:t.clientY,
+      bright:t.clientX < (rect.left + rect.right) / 2, on:false, mode:'', from:0,
+      startTime:video.currentTime || 0, duration:isFinite(video.duration) ? video.duration : 0, target:video.currentTime || 0 };
   }
   function swipeMove(e) {
     if (!sw) return;
     if (e.touches.length !== 1) { sw = null; return; }
-    var t = e.touches[0], dx = t.clientX - sw.x, dy = t.clientY - sw.y;
+    var t=e.touches[0], dx=t.clientX-sw.startX, dy=t.clientY-sw.startY;
     if (!sw.on) {
-      if (Math.abs(dx) < 14 && Math.abs(dy) < 14) return;
-      if (Math.abs(dy) < Math.abs(dx) * 1.5) { sw = null; return; } // vuốt ngang: để player xử lý
-      sw.on = true; sw.from = readLevel(sw.bright); sw.y = t.clientY; dy = 0;
+      if (Math.abs(dx)<12 && Math.abs(dy)<12) return;
+      if (Math.abs(dx)>Math.abs(dy)*1.15 && sw.duration>0) {
+        sw.on=true; sw.mode='seek';
+      } else if (Math.abs(dy)>Math.abs(dx)*1.15) {
+        sw.on=true; sw.mode='level'; sw.from=readLevel(sw.bright);
+      } else return;
     }
     if (e.cancelable) e.preventDefault();
     e.stopPropagation();
-    var x = clamp(sw.from - dy / (window.innerHeight * 0.7));
-    writeLevel(sw.bright, x);
-    showHud((sw.bright ? '☀ Độ sáng ' : '🔊 Âm lượng ') + Math.round(x * 100) + '%');
+    if (sw.mode==='seek') {
+      // Một chiều rộng màn hình tương ứng khoảng 1/3 thời lượng, cho phép tinh chỉnh mượt.
+      sw.target=Math.max(0,Math.min(sw.duration,sw.startTime + dx * sw.duration / Math.max(1,window.innerWidth*3)));
+      if (uiP.bar) { uiP.bar.value=Math.round(sw.target/sw.duration*1000); }
+      if (uiP.time) uiP.time.textContent=mmss(sw.target)+' / '+mmss(sw.duration);
+      showHud('◀  '+mmss(sw.target)+' / '+mmss(sw.duration)+'  ▶');
+    } else {
+      var x=clamp(sw.from-dy/(window.innerHeight*0.7));
+      writeLevel(sw.bright,x);
+      showHud((sw.bright?'☀ Độ sáng ':'🔊 Âm lượng ')+Math.round(x*100)+'%');
+    }
   }
   function swipeEnd(e) {
-    if (sw && sw.on) { if (e.cancelable) e.preventDefault(); e.stopPropagation(); if (sw.bright) save(); }
-    sw = null;
+    if (sw && sw.on) {
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+      if (sw.mode==='seek' && video && isFinite(video.duration)) {
+        video.currentTime=Math.max(0,Math.min(video.duration,sw.target));
+        showHud('▶ '+mmss(video.currentTime));
+        refreshUi(); showCtl();
+      } else if (sw.mode==='level' && sw.bright) save();
+    }
+    sw=null;
   }
 
   /* ---------- lệnh tua / x2 từ lớp native, chuyển tiếp vào iframe player ---------- */
