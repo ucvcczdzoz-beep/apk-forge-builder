@@ -1,0 +1,63 @@
+{
+  "mode": "multi",
+  "url": "https://hentaivietsub.com/",
+  "appName": "RẠP PHIM",
+  "package": "com.app.anime",
+  "version": "1.0.11",
+  "versionCode": 10011,
+  "minSdk": 24,
+  "orientation": "auto",
+  "links": "app",
+  "topbar": false,
+  "toolbarTitle": "",
+  "splash": {
+    "on": true,
+    "pos": "center",
+    "textColor": "#FFFFFF",
+    "type": "color",
+    "light": "#1b1d2a",
+    "dark": "#0f1017",
+    "skippable": false,
+    "fade": false,
+    "loader": "spinner-text"
+  },
+  "security": {
+    "pin": false,
+    "anticopy": true,
+    "crash": false
+  },
+  "permissions": [
+    "notif",
+    "biometric",
+    "bgKeep",
+    "runJs",
+    "battery"
+  ],
+  "background": {
+    "serviceType": "special"
+  },
+  "iconBorder": "none",
+  "sites": [
+    {
+      "name": "ANIME HAY",
+      "url": "https://animehay18.site/",
+      "icon": ""
+    },
+    {
+      "name": "MOTCHILL",
+      "url": "https://motchillbi.biz/",
+      "icon": ""
+    },
+    {
+      "name": "HT",
+      "url": "https://hentaivietsub.com/",
+      "icon": ""
+    },
+    {
+      "name": "XHT",
+      "url": "https://vi.xhstream.com/search/xhamster",
+      "icon": ""
+    }
+  ],
+  "rememberLast": false
+}
